@@ -224,6 +224,8 @@ export const syncAccount = internalAction({
       const posts = records
         .map((record) => extractPost(platform, record))
         .filter((post): post is ExtractedPost => post !== null)
+        // A post published between two page reads can be listed twice; a repeat would hide its comment count change.
+        .filter((post, index, all) => all.findIndex((other) => other.platformPostId === post.platformPostId) === index)
         .slice(0, POST_LIMIT);
 
       const withMetrics = await mapLimit(posts, 5, async (post) => {

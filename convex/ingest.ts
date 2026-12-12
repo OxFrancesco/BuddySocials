@@ -88,6 +88,10 @@ const postInput = v.object({
   history: v.optional(v.array(v.object({ at: v.number(), views: v.number() }))),
 });
 
+/**
+ * Stores a page of posts, writing only the ones that changed, so a post's lastSyncedAt is when its numbers last moved.
+ * Returns each existing post's comment count before this sync, so the caller can skip unchanged comment threads.
+ */
 export const posts = internalMutation({
   args: {
     accountId: v.id("accounts"),
@@ -96,7 +100,6 @@ export const posts = internalMutation({
     deltaDaily: v.boolean(),
     posts: v.array(postInput),
   },
-  /** Returns each existing post's comment count before this sync, so the caller can skip unchanged comment threads. */
   handler: async (ctx, args) => {
     const previousComments: { id: string; comments: number }[] = [];
     const account = await ctx.db.get("accounts", args.accountId);
