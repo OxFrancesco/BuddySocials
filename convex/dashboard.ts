@@ -216,7 +216,8 @@ export const post = query({
       ...postSummary(post),
       native: post.native,
       handle: account?.handle ?? null,
-      lastSyncedAt: post.lastSyncedAt,
+      // Unchanged posts are not rewritten on sync, so the account shows when they were last checked.
+      lastSyncedAt: Math.max(post.lastSyncedAt, account?.lastSyncedAt ?? 0),
       snapshots: snapshots.reverse().map((snapshot) => ({
         at: snapshot.takenAt,
         views: snapshot.views ?? null,
