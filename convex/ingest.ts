@@ -69,6 +69,11 @@ function minus(a: Counters, b: Counters): Counters {
   };
 }
 
+function sameRecord(a: Record<string, unknown>, b: Record<string, unknown>) {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
 const postInput = v.object({
   platformPostId: v.string(),
   kind: v.string(),
@@ -83,6 +88,10 @@ const postInput = v.object({
   history: v.optional(v.array(v.object({ at: v.number(), views: v.number() }))),
 });
 
+/**
+ * Stores a page of posts, writing only the ones that changed, so a post's lastSyncedAt is when its numbers last moved.
+ * Returns each existing post's comment count before this sync, so the caller can skip unchanged comment threads.
+ */
 export const posts = internalMutation({
   args: {
     accountId: v.id("accounts"),
@@ -92,8 +101,9 @@ export const posts = internalMutation({
     posts: v.array(postInput),
   },
   handler: async (ctx, args) => {
+    const previousComments: { id: string; comments: number }[] = [];
     const account = await ctx.db.get("accounts", args.accountId);
-    if (account === null) return;
+    if (account === null) return previousComments;
     const today = dayKey(args.takenAt);
     for (const input of args.posts) {
       const { history, ...fields } = input;
@@ -122,13 +132,26 @@ export const posts = internalMutation({
         }
       } else {
         postId = existing._id;
+        if (existing.counters.comments !== undefined) {
+          previousComments.push({ id: existing.platformPostId, comments: existing.counters.comments });
+        }
         // A platform sometimes leaves a counter out of one read. Keeping the stored value stops
         // the next read from counting the whole lifetime total as today's growth.
         const counters = { ...existing.counters, ...input.counters };
         if (args.deltaDaily) {
           await addToDay(ctx, account, today, minus(asDayCounters(counters), asDayCounters(existing.counters)));
         }
-        await ctx.db.patch("posts", existing._id, { ...fields, counters, native: { ...existing.native, ...input.native }, lastSyncedAt: args.takenAt });
+        const native = { ...existing.native, ...input.native };
+        // Rewriting an unchanged post costs a full document write on every sync, so only write changes.
+        const changed =
+          !sameRecord(counters, existing.counters) ||
+          !sameRecord(native, existing.native) ||
+          (Object.keys(fields) as (keyof typeof fields)[]).some(
+            (key) => key !== "counters" && key !== "native" && fields[key] !== existing[key],
+          );
+        if (changed) {
+          await ctx.db.patch("posts", existing._id, { ...fields, counters, native, lastSyncedAt: args.takenAt });
+        }
       }
 
       const last = await ctx.db
@@ -148,6 +171,7 @@ export const posts = internalMutation({
         });
       }
     }
+    return previousComments;
   },
 });
 

@@ -195,9 +195,6 @@ export const syncAccount = internalAction({
 
       // 2. Recent posts and their counters, in as few calls as each platform allows.
       const direct = adapter.id !== "demo" && credential ? credential.accessToken : null;
-      const previousComments = new Map(
-        (await ctx.runQuery(internal.comments.countsInternal, { accountId: account._id })).map((row) => [row.id, row.comments]),
-      );
       let records: JsonObject[] = [];
       let known: Map<string, MetricValue[]> | null = null;
       // A batched call the platform rejects falls back to the SDK's post-by-post reads; sign-in and billing problems don't.
@@ -227,6 +224,8 @@ export const syncAccount = internalAction({
       const posts = records
         .map((record) => extractPost(platform, record))
         .filter((post): post is ExtractedPost => post !== null)
+        // A post published between two page reads can be listed twice; a repeat would hide its comment count change.
+        .filter((post, index, all) => all.findIndex((other) => other.platformPostId === post.platformPostId) === index)
         .slice(0, POST_LIMIT);
 
       const withMetrics = await mapLimit(posts, 5, async (post) => {
@@ -255,13 +254,16 @@ export const syncAccount = internalAction({
         }
         return { ...post, counters, native, ...(history ? { history } : {}) };
       });
+      // Comment counts before this sync, read by the same mutation that stores the posts.
+      const previousComments = new Map<string, number>();
       for (const batch of chunks(withMetrics, CHUNK)) {
-        await ctx.runMutation(internal.ingest.posts, {
+        const previous = await ctx.runMutation(internal.ingest.posts, {
           accountId: account._id,
           takenAt: now,
           deltaDaily: !hasReport,
           posts: batch,
         });
+        for (const row of previous) previousComments.set(row.id, row.comments);
       }
 
       // 3. Followers.
