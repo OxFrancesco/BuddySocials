@@ -102,7 +102,8 @@ export function ReplyBar({ comment, onClose }: { comment: CommentItem | null; on
   }, [comment?._id]);
 
   if (!comment) return null;
-  const canDone = comment.state === "open" && (comment.reply === null || comment.reply.status === "failed");
+  const canToggleDone = comment.reply === null || comment.reply.status === "failed";
+  const isDone = comment.state === "done";
 
   async function send() {
     if (!comment) return;
@@ -124,14 +125,14 @@ export function ReplyBar({ comment, onClose }: { comment: CommentItem | null; on
             Replying to {author(comment)} on {PLATFORM_LABEL[comment.platform]}
           </Label>
           <View style={{ flexDirection: "row", gap: 4 }}>
-            {canDone ? (
+            {canToggleDone ? (
               <Button
                 testID="mark-done"
                 size="sm"
                 variant="ghost"
-                label="Mark done"
+                label={isDone ? "Reopen" : "Mark done"}
                 onPress={() => {
-                  void setDone({ commentId: comment._id, done: true });
+                  void setDone({ commentId: comment._id, done: !isDone });
                   onClose();
                 }}
               />

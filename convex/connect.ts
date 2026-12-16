@@ -7,6 +7,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { administeredPages, authorizationUrl as pagesAuthorizationUrl, exchangeCode } from "./social/linkedinPages";
+import * as linkedinDma from "./social/linkedinDma";
 import * as facebook from "./social/facebook";
 import { requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
@@ -59,6 +60,9 @@ export const begin = action({
     client: v.optional(v.literal("desktop")),
     /** LinkedIn only: connect the company Pages you administer instead of your profile. */
     pages: v.optional(v.boolean()),
+    /** LinkedIn only: link EU DMA read access to sync personal LinkedIn posts. */
+    dma: v.optional(v.boolean()),
+    accountId: v.optional(v.id("accounts")),
   },
   handler: async (ctx, args): Promise<string> => {
     const owner = await requireOwner(ctx);
@@ -84,13 +88,37 @@ export const beginInternal = internalAction({
 async function startFor(
   ctx: ActionCtx,
   owner: string,
-  args: { platform: Platform; another?: boolean; client?: "desktop"; pages?: boolean; ownerLabel?: string },
+  args: {
+    platform: Platform;
+    another?: boolean;
+    client?: "desktop";
+    pages?: boolean;
+    dma?: boolean;
+    accountId?: Doc<"accounts">["_id"];
+    ownerLabel?: string;
+  },
 ): Promise<string> {
   const label = args.ownerLabel ? { ownerLabel: args.ownerLabel } : {};
   {
     const redirectUri = callbackUri();
     const state = base64url(randomBytes(24));
     const codeVerifier = base64url(randomBytes(48));
+    if (args.dma) {
+      if (args.platform !== "linkedin") throw new Error("Only LinkedIn uses DMA post access.");
+      const url = linkedinDma.authorizationUrl(state, redirectUri);
+      await ctx.runMutation(internal.connectStore.saveAttempt, {
+        owner,
+        platform: "linkedin",
+        state,
+        codeVerifier,
+        redirectUri,
+        app: "linkedinDma",
+        ...(args.accountId ? { accountId: args.accountId } : {}),
+        ...(args.client ? { client: args.client } : {}),
+        ...label,
+      });
+      return url;
+    }
     if (args.pages) {
       if (args.platform !== "linkedin") throw new Error("Only LinkedIn has company Pages.");
       const url = pagesAuthorizationUrl(state, redirectUri);
@@ -232,6 +260,31 @@ async function completeFacebook(
   }
 }
 
+/** Attaches LinkedIn EU DMA personal post-reading access to the owner's LinkedIn profile account. */
+async function completeDma(
+  ctx: ActionCtx,
+  attempt: Doc<"connectAttempts">,
+  callbackUrl: string,
+  desktop: boolean,
+): Promise<{ platform: string; handle: string; existing: boolean; desktop: boolean } | { error: string; desktop: boolean }> {
+  try {
+    const credential = await linkedinDma.exchangeCode(callbackUrl, attempt.redirectUri);
+    const stored = await ctx.runMutation(internal.connectStore.storeDmaCredential, {
+      owner: attempt.owner,
+      ...(attempt.accountId ? { accountId: attempt.accountId } : {}),
+      sealed: sealCredential(credential),
+      ...(credential.expiresAt ? { expiresAt: credential.expiresAt } : {}),
+    });
+    if (stored === null) {
+      return { error: "Connect your LinkedIn profile first, then enable post access.", desktop };
+    }
+    return { platform: "linkedin", handle: "LinkedIn posts", existing: false, desktop };
+  } catch (error) {
+    console.error("LinkedIn DMA sign-in failed", error);
+    return { error: "LinkedIn did not grant post access. Make sure your LinkedIn account is in the EU/EEA and try again.", desktop };
+  }
+}
+
 /** Runs from the HTTP callback: exchanges the code, seals the token, creates the account. */
 export const complete = internalAction({
   args: { state: v.string(), callbackUrl: v.string() },
@@ -242,6 +295,7 @@ export const complete = internalAction({
     if (attempt === null) return { error: "That sign-in link expired. Try connecting again.", desktop: false };
     const desktop = attempt.client === "desktop";
     if (attempt.app === "linkedinPages") return await completePages(ctx, attempt, args.callbackUrl, desktop);
+    if (attempt.app === "linkedinDma") return await completeDma(ctx, attempt, args.callbackUrl, desktop);
     if (attempt.platform === "facebook") return await completeFacebook(ctx, attempt, args.callbackUrl, desktop);
     const tokens: { accountId: string; displayName: string; token: OAuthTokenSet }[] = [];
     try {
@@ -273,17 +327,18 @@ export const complete = internalAction({
         const credential = toCredential(entry.token);
         const platformAccountId =
           attempt.platform === "instagram" ? await instagramUserId(credential.accessToken, entry.accountId) : entry.accountId;
+        const cleanName = entry.displayName.replace(/\s+/g, " ").trim();
         const stored = await ctx.runMutation(internal.connectStore.storeConnection, {
           owner: attempt.owner,
           platform: attempt.platform,
           platformAccountId,
-          displayName: entry.displayName,
-          handle: entry.displayName,
+          displayName: cleanName,
+          handle: cleanName,
           sealed: sealCredential(credential),
           ...(credential.expiresAt ? { expiresAt: credential.expiresAt } : {}),
           ...(credential.scopes ? { scopes: credential.scopes } : {}),
         });
-        handle = entry.displayName;
+        handle = cleanName;
         existing &&= stored.existing;
       }
       return { platform: attempt.platform, handle, existing, desktop };

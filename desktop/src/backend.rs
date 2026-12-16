@@ -60,7 +60,7 @@ pub enum Cmd {
     /// Saves the draft, then schedules it for `at` (Unix ms).
     ScheduleDraft { draft: Json, at: f64 },
     /// Starts connecting a platform account; the browser does the rest.
-    Connect { platform: String, another: bool, pages: bool },
+    Connect { platform: String, another: bool, pages: bool, dma: bool, account_id: Option<String> },
     /// Sends a file to storage and registers it, so a draft can hold it.
     Upload { key: u64, path: PathBuf, mime: String, name: String },
     /// Sends a JPEG cover image to storage and registers it.
@@ -364,11 +364,17 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                             out.push(Event::UpdateInstalled(result));
                         });
                     }
-                    Cmd::Connect { platform, another, pages } => {
+                    Cmd::Connect { platform, another, pages, dma, account_id } => {
                         let mut client = client.clone();
                         let out = out.clone();
                         tokio::spawn(async move {
-                            let args = serde_json::json!({ "platform": platform, "another": another, "client": "desktop", "pages": pages });
+                            let mut args = serde_json::json!({ "platform": platform, "another": another, "client": "desktop", "pages": pages });
+                            if dma {
+                                args["dma"] = serde_json::json!(true);
+                            }
+                            if let Some(id) = account_id {
+                                args["accountId"] = serde_json::json!(id);
+                            }
                             match client.action("connect:begin", args_of(&args.to_string())).await {
                                 Ok(FunctionResult::Value(Value::String(url))) => out.push(Event::OpenUrl(url)),
                                 Ok(result) => out.push(Event::Notice(failure(&result).unwrap_or_else(|| "Could not start sign-in.".into()))),

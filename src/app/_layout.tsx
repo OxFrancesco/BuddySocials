@@ -13,6 +13,7 @@ import { ChartThemeProvider } from "react-native-dither-kit";
 import { createConvexClerkAuth } from "@/lib/convex-clerk-auth";
 import { clerkPublishableKey, convexUrl } from "@/lib/config";
 import { HomeWidgetSync } from "@/home-widgets/sync";
+import { AutoSync } from "@/lib/sync";
 import { Body } from "@/ui/text";
 import { color, font } from "@/theme";
 
@@ -77,7 +78,12 @@ function Navigator() {
   const signedIn = isSignedIn === true;
   return (
     <>
-      {signedIn ? <HomeWidgetSync /> : null}
+      {signedIn ? (
+        <>
+          <AutoSync />
+          <HomeWidgetSync />
+        </>
+      ) : null}
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg }, animation: "default" }}>
         <Stack.Protected guard={signedIn}>
           <Stack.Screen name="(tabs)" />

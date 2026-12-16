@@ -9,8 +9,34 @@ const HOUR = 3_600_000;
 const SNAPSHOT_GAP_RECENT = 2 * HOUR;
 const SNAPSHOT_GAP_OLD = 24 * HOUR;
 const RECENT = 14 * 24 * HOUR;
+/** Refresh signed CDN thumbnail URLs periodically without rewriting unchanged posts on every sync. */
+const THUMB_REFRESH_GAP = 2 * HOUR;
 
 type Counters = { views: number; likes: number; comments: number; shares: number; saves: number; followers: number };
+
+const ZERO_COUNTERS: Counters = { views: 0, likes: 0, comments: 0, shares: 0, saves: 0, followers: 0 };
+
+function hasDelta(delta: Counters): boolean {
+  return (
+    delta.views > 0 ||
+    delta.likes > 0 ||
+    delta.comments > 0 ||
+    delta.shares > 0 ||
+    delta.saves > 0 ||
+    delta.followers > 0
+  );
+}
+
+function addCounters(a: Counters, b: Counters): Counters {
+  return {
+    views: a.views + b.views,
+    likes: a.likes + b.likes,
+    comments: a.comments + b.comments,
+    shares: a.shares + b.shares,
+    saves: a.saves + b.saves,
+    followers: a.followers + b.followers,
+  };
+}
 
 async function dayRow(
   ctx: MutationCtx,
@@ -24,6 +50,7 @@ async function dayRow(
 }
 
 async function addToDay(ctx: MutationCtx, account: Doc<"accounts">, day: string, delta: Counters) {
+  if (!hasDelta(delta)) return;
   const row = await dayRow(ctx, account, day);
   if (row === null) {
     await ctx.db.insert("dailyStats", {
@@ -89,8 +116,8 @@ const postInput = v.object({
 });
 
 /**
- * Stores a page of posts, writing only the ones that changed, so a post's lastSyncedAt is when its numbers last moved.
- * Returns each existing post's comment count before this sync, so the caller can skip unchanged comment threads.
+ * Stores a page of posts, writing only the ones that changed and aggregating daily deltas once per day.
+ * Returns every existing post's ID and previous comment count so the caller can skip unchanged threads.
  */
 export const posts = internalMutation({
   args: {
@@ -101,21 +128,48 @@ export const posts = internalMutation({
     posts: v.array(postInput),
   },
   handler: async (ctx, args) => {
-    const previousComments: { id: string; comments: number }[] = [];
+    const previousState: { id: string; comments?: number }[] = [];
     const account = await ctx.db.get("accounts", args.accountId);
-    if (account === null) return previousComments;
+    if (account === null) return previousState;
     const today = dayKey(args.takenAt);
-    for (const input of args.posts) {
+    const dayDeltas = new Map<string, Counters>();
+    const accumulateDay = (day: string, delta: Counters) => {
+      if (!hasDelta(delta)) return;
+      dayDeltas.set(day, addCounters(dayDeltas.get(day) ?? ZERO_COUNTERS, delta));
+    };
+
+    const existingPosts = await Promise.all(
+      args.posts.map((input) =>
+        ctx.db
+          .query("posts")
+          .withIndex("by_account_and_platformPostId", (q) =>
+            q.eq("accountId", account._id).eq("platformPostId", input.platformPostId),
+          )
+          .unique(),
+      ),
+    );
+    const latestSnapshots = await Promise.all(
+      existingPosts.map((existing) =>
+        existing === null
+          ? Promise.resolve(null)
+          : ctx.db
+              .query("postSnapshots")
+              .withIndex("by_post_and_takenAt", (q) => q.eq("postId", existing._id))
+              .order("desc")
+              .first(),
+      ),
+    );
+
+    for (let index = 0; index < args.posts.length; index++) {
+      const input = args.posts[index]!;
+      const existing = existingPosts[index] ?? null;
       const { history, ...fields } = input;
-      const existing = await ctx.db
-        .query("posts")
-        .withIndex("by_account_and_platformPostId", (q) =>
-          q.eq("accountId", account._id).eq("platformPostId", input.platformPostId),
-        )
-        .unique();
 
       let postId: Id<"posts">;
+      let mergedCounters: PostCounters;
+      let last = latestSnapshots[index] ?? null;
       if (existing === null) {
+        mergedCounters = input.counters;
         postId = await ctx.db.insert("posts", {
           ...fields,
           owner: account.owner,
@@ -125,53 +179,69 @@ export const posts = internalMutation({
         });
         if (args.deltaDaily) {
           // A post seen for the first time lands on the day it was published.
-          await addToDay(ctx, account, dayKey(input.publishedAt), asDayCounters(input.counters));
+          accumulateDay(dayKey(input.publishedAt), asDayCounters(input.counters));
         }
         for (const point of history ?? []) {
           await ctx.db.insert("postSnapshots", { postId, takenAt: point.at, views: point.views });
+          if (last === null || point.at > last.takenAt) {
+            last = { takenAt: point.at } as Doc<"postSnapshots">;
+          }
         }
       } else {
         postId = existing._id;
-        if (existing.counters.comments !== undefined) {
-          previousComments.push({ id: existing.platformPostId, comments: existing.counters.comments });
-        }
+        previousState.push({
+          id: existing.platformPostId,
+          ...(existing.counters.comments !== undefined ? { comments: existing.counters.comments } : {}),
+        });
         // A platform sometimes leaves a counter out of one read. Keeping the stored value stops
         // the next read from counting the whole lifetime total as today's growth.
         const counters = { ...existing.counters, ...input.counters };
+        mergedCounters = counters;
         if (args.deltaDaily) {
-          await addToDay(ctx, account, today, minus(asDayCounters(counters), asDayCounters(existing.counters)));
+          accumulateDay(today, minus(asDayCounters(counters), asDayCounters(existing.counters)));
         }
         const native = { ...existing.native, ...input.native };
-        // Rewriting an unchanged post costs a full document write on every sync, so only write changes.
-        const changed =
+        // Instagram and TikTok rotate signed CDN thumbnail query params on every request; avoid
+        // rewriting unchanged posts (and flickering mobile thumbnails) unless other fields moved
+        // or the stored URL is old enough to refresh.
+        const thumbNeedsRefresh =
+          fields.thumbnailUrl !== existing.thumbnailUrl &&
+          (existing.thumbnailUrl === undefined || args.takenAt - existing.lastSyncedAt >= THUMB_REFRESH_GAP);
+        const coreChanged =
           !sameRecord(counters, existing.counters) ||
           !sameRecord(native, existing.native) ||
           (Object.keys(fields) as (keyof typeof fields)[]).some(
-            (key) => key !== "counters" && key !== "native" && fields[key] !== existing[key],
+            (key) => key !== "counters" && key !== "native" && key !== "thumbnailUrl" && fields[key] !== existing[key],
           );
-        if (changed) {
-          await ctx.db.patch("posts", existing._id, { ...fields, counters, native, lastSyncedAt: args.takenAt });
+        if (coreChanged || thumbNeedsRefresh) {
+          await ctx.db.patch("posts", existing._id, {
+            ...fields,
+            // Preserve the cached URL when only counters moved recently, or take the fresh URL when refreshing.
+            thumbnailUrl: fields.thumbnailUrl ?? existing.thumbnailUrl,
+            counters,
+            native,
+            lastSyncedAt: args.takenAt,
+          });
         }
       }
 
-      const last = await ctx.db
-        .query("postSnapshots")
-        .withIndex("by_post_and_takenAt", (q) => q.eq("postId", postId))
-        .order("desc")
-        .first();
       const gap = args.takenAt - input.publishedAt < RECENT ? SNAPSHOT_GAP_RECENT : SNAPSHOT_GAP_OLD;
       if (last === null || args.takenAt - last.takenAt >= gap) {
         await ctx.db.insert("postSnapshots", {
           postId,
           takenAt: args.takenAt,
-          views: postViews(input.counters),
-          likes: input.counters.likes,
-          comments: input.counters.comments,
-          shares: input.counters.shares,
+          views: postViews(mergedCounters),
+          likes: mergedCounters.likes,
+          comments: mergedCounters.comments,
+          shares: mergedCounters.shares,
         });
       }
     }
-    return previousComments;
+
+    for (const [day, delta] of dayDeltas) {
+      await addToDay(ctx, account, day, delta);
+    }
+    return previousState;
   },
 });
 
@@ -193,8 +263,10 @@ export const days = internalMutation({
   handler: async (ctx, args) => {
     const account = await ctx.db.get("accounts", args.accountId);
     if (account === null) return;
-    for (const row of args.rows) {
-      const existing = await dayRow(ctx, account, row.day);
+    const existingDays = await Promise.all(args.rows.map((row) => dayRow(ctx, account, row.day)));
+    for (let index = 0; index < args.rows.length; index++) {
+      const row = args.rows[index]!;
+      const existing = existingDays[index] ?? null;
       if (existing === null) {
         await ctx.db.insert("dailyStats", {
           owner: account.owner,
@@ -203,7 +275,15 @@ export const days = internalMutation({
           ...row,
           fromReport: true,
         });
-      } else {
+      } else if (
+        !existing.fromReport ||
+        existing.views !== row.views ||
+        existing.likes !== row.likes ||
+        existing.comments !== row.comments ||
+        existing.shares !== row.shares ||
+        existing.saves !== row.saves ||
+        existing.followers !== row.followers
+      ) {
         await ctx.db.patch("dailyStats", existing._id, { ...row, fromReport: true });
       }
     }
@@ -237,10 +317,13 @@ export const followers = internalMutation({
       });
       return;
     }
+    const nextFollowers =
+      !row.fromReport && yesterday?.followersTotal !== undefined
+        ? Math.max(0, args.total - yesterday.followersTotal)
+        : row.followers;
+    if (row.followersTotal === args.total && row.followers === nextFollowers) return;
     const patch: Partial<Doc<"dailyStats">> = { followersTotal: args.total };
-    if (!row.fromReport && yesterday?.followersTotal !== undefined) {
-      patch.followers = Math.max(0, args.total - yesterday.followersTotal);
-    }
+    if (nextFollowers !== row.followers) patch.followers = nextFollowers;
     await ctx.db.patch("dailyStats", row._id, patch);
   },
 });
@@ -261,6 +344,8 @@ export const comments = internalMutation({
         text: v.string(),
         publishedAt: v.number(),
         likeCount: v.optional(v.number()),
+        /** Set when the account owner already replied directly on the platform. */
+        existingReply: v.optional(v.object({ text: v.string(), at: v.number() })),
       }),
     ),
   },
@@ -280,7 +365,7 @@ export const comments = internalMutation({
       }
       const postId = postIds.get(item.platformPostId);
       if (!postId) continue;
-      const { platformPostId: _ignored, ...fields } = item;
+      const { platformPostId: _ignored, existingReply, ...fields } = item;
       const existing = await ctx.db
         .query("comments")
         .withIndex("by_account_and_platformCommentId", (q) =>
@@ -294,10 +379,31 @@ export const comments = internalMutation({
           accountId: account._id,
           postId,
           platform: args.platform,
-          state: args.doneBefore !== undefined && item.publishedAt < args.doneBefore ? "done" : "open",
+          state:
+            existingReply !== undefined
+              ? "replied"
+              : args.doneBefore !== undefined && item.publishedAt < args.doneBefore
+                ? "done"
+                : "open",
+          ...(existingReply !== undefined ? { reply: { text: existingReply.text, at: existingReply.at, status: "sent" } } : {}),
         });
       } else {
-        await ctx.db.patch("comments", existing._id, { text: item.text, likeCount: item.likeCount });
+        const patch: Partial<Doc<"comments">> = {};
+        if (existing.text !== item.text) patch.text = item.text;
+        if (existing.likeCount !== item.likeCount) patch.likeCount = item.likeCount;
+        if (existing.authorName === "Someone" && item.authorName !== "Someone") {
+          patch.authorName = item.authorName;
+          if (item.authorHandle) patch.authorHandle = item.authorHandle;
+        } else if (!existing.authorHandle && item.authorHandle) {
+          patch.authorHandle = item.authorHandle;
+        }
+        if (existing.reply === undefined && existingReply !== undefined) {
+          patch.state = "replied";
+          patch.reply = { text: existingReply.text, at: existingReply.at, status: "sent" };
+        }
+        if (Object.keys(patch).length > 0) {
+          await ctx.db.patch("comments", existing._id, patch);
+        }
       }
     }
   },
@@ -324,8 +430,14 @@ export const rebuildDaysFromPosts = internalMutation({
       .query("posts")
       .withIndex("by_account_and_platformPostId", (q) => q.eq("accountId", args.accountId))
       .take(500);
+    const dayDeltas = new Map<string, Counters>();
     for (const post of posts) {
-      await addToDay(ctx, account, dayKey(post.publishedAt), asDayCounters(post.counters));
+      const day = dayKey(post.publishedAt);
+      const counters = asDayCounters(post.counters);
+      if (hasDelta(counters)) dayDeltas.set(day, addCounters(dayDeltas.get(day) ?? ZERO_COUNTERS, counters));
+    }
+    for (const [day, delta] of dayDeltas) {
+      await addToDay(ctx, account, day, delta);
     }
     return posts.length;
   },

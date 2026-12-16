@@ -39,13 +39,24 @@ export const list = query({
   handler: async (ctx, args) => {
     const owner = await optionalOwner(ctx);
     if (owner === null) return { page: [], isDone: true, continueCursor: "" };
-    const base = args.open
-      ? ctx.db
-          .query("comments")
-          .withIndex("by_owner_and_state_and_publishedAt", (q) => q.eq("owner", owner).eq("state", "open"))
-      : ctx.db.query("comments").withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner));
-    const filtered = args.platform === undefined ? base : base.filter((q) => q.eq(q.field("platform"), args.platform));
-    const result = await filtered.order("desc").paginate(args.paginationOpts);
+    const { platform } = args;
+    const base =
+      platform !== undefined
+        ? args.open
+          ? ctx.db
+              .query("comments")
+              .withIndex("by_owner_and_platform_and_state_and_publishedAt", (q) =>
+                q.eq("owner", owner).eq("platform", platform).eq("state", "open"),
+              )
+          : ctx.db
+              .query("comments")
+              .withIndex("by_owner_and_platform_and_publishedAt", (q) => q.eq("owner", owner).eq("platform", platform))
+        : args.open
+          ? ctx.db
+              .query("comments")
+              .withIndex("by_owner_and_state_and_publishedAt", (q) => q.eq("owner", owner).eq("state", "open"))
+          : ctx.db.query("comments").withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner));
+    const result = await base.order("desc").paginate(args.paginationOpts);
     return { ...result, page: await withPosts(ctx, result.page) };
   },
 });
@@ -56,13 +67,19 @@ export const openSummary = query({
   handler: async (ctx, args) => {
     const owner = await optionalOwner(ctx);
     if (owner === null) return { count: 0, latest: [] };
-    const open = await ctx.db
-      .query("comments")
-      .withIndex("by_owner_and_state_and_publishedAt", (q) => q.eq("owner", owner).eq("state", "open"))
-      .order("desc")
-      .take(100);
-    const matching = args.platform === undefined ? open : open.filter((c) => c.platform === args.platform);
-    return { count: matching.length, latest: await withPosts(ctx, matching.slice(0, 4)) };
+    const { platform } = args;
+    const query =
+      platform !== undefined
+        ? ctx.db
+            .query("comments")
+            .withIndex("by_owner_and_platform_and_state_and_publishedAt", (q) =>
+              q.eq("owner", owner).eq("platform", platform).eq("state", "open"),
+            )
+        : ctx.db
+            .query("comments")
+            .withIndex("by_owner_and_state_and_publishedAt", (q) => q.eq("owner", owner).eq("state", "open"));
+    const open = await query.order("desc").take(100);
+    return { count: open.length, latest: await withPosts(ctx, open.slice(0, 4)) };
   },
 });
 
@@ -143,13 +160,24 @@ export const listInternal = internalQuery({
   args: { owner: v.string(), open: v.boolean(), platform: v.optional(platformValidator), limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(Math.round(args.limit ?? 25), 1), 50);
-    const base = args.open
-      ? ctx.db
-          .query("comments")
-          .withIndex("by_owner_and_state_and_publishedAt", (q) => q.eq("owner", args.owner).eq("state", "open"))
-      : ctx.db.query("comments").withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", args.owner));
-    const rows = await base.order("desc").take(args.platform ? limit * 3 : limit);
-    const filtered = args.platform === undefined ? rows : rows.filter((row) => row.platform === args.platform).slice(0, limit);
-    return await withPosts(ctx, filtered);
+    const { platform } = args;
+    const base =
+      platform !== undefined
+        ? args.open
+          ? ctx.db
+              .query("comments")
+              .withIndex("by_owner_and_platform_and_state_and_publishedAt", (q) =>
+                q.eq("owner", args.owner).eq("platform", platform).eq("state", "open"),
+              )
+          : ctx.db
+              .query("comments")
+              .withIndex("by_owner_and_platform_and_publishedAt", (q) => q.eq("owner", args.owner).eq("platform", platform))
+        : args.open
+          ? ctx.db
+              .query("comments")
+              .withIndex("by_owner_and_state_and_publishedAt", (q) => q.eq("owner", args.owner).eq("state", "open"))
+          : ctx.db.query("comments").withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", args.owner));
+    const rows = await base.order("desc").take(limit);
+    return await withPosts(ctx, rows);
   },
 });

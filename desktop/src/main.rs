@@ -231,6 +231,8 @@ pub struct App {
     /// Embedded Claude Code Studio state.
     pub studio: studio::StudioState,
     pub inbox_open_only: bool,
+    /// "all" or a platform.
+    pub inbox_filter: String,
     pub reply_to: Option<String>,
     pub reply: TextEdit,
     pub confirm_disconnect: Option<String>,
@@ -297,7 +299,11 @@ impl App {
     }
 
     pub fn inbox_args(&self) -> Json {
-        json!({ "open": self.inbox_open_only, "paginationOpts": { "numItems": PAGE, "cursor": null } })
+        let mut args = json!({ "open": self.inbox_open_only, "paginationOpts": { "numItems": PAGE, "cursor": null } });
+        if self.inbox_filter != "all" {
+            args["platform"] = json!(self.inbox_filter);
+        }
+        args
     }
 
     /// Every query the window shows. All of them stay live, so switching tabs never loads.
@@ -308,6 +314,7 @@ impl App {
             QuerySpec::new("layouts:get", json!({})),
             QuerySpec::new("connectStore:availability", json!({})),
             QuerySpec::new("connectStore:pagesAvailable", json!({})),
+            QuerySpec::new("connectStore:dmaAvailable", json!({})),
             QuerySpec::new("comments:openSummary", json!({})),
             QuerySpec::new("goals:list", json!({ "today": today })),
             QuerySpec::new("dashboard:posts", self.posts_args()),
@@ -340,6 +347,7 @@ fn init() -> App {
         draft: None,
         studio: studio::StudioState::new(),
         inbox_open_only: true,
+        inbox_filter: "all".into(),
         reply_to: None,
         reply: TextEdit::new(""),
         confirm_disconnect: None,

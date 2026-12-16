@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import type { Platform } from "@shared/platforms";
 import { PlatformLogo } from "@/ui/platform-logo";
@@ -68,20 +68,4 @@ export function Empty({ text = "No data yet" }: { text?: string }) {
 
 export function Loading() {
   return <View style={{ flex: 1, backgroundColor: color.line, opacity: 0.4 }} />;
-}
-
-/** Charts take an explicit height; this measures the space they get. */
-export function Measured({ children }: { children: (size: { width: number; height: number }) => ReactNode }) {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  return (
-    <View
-      style={{ flex: 1 }}
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        if (!size || Math.abs(size.width - width) > 1 || Math.abs(size.height - height) > 1) setSize({ width, height });
-      }}
-    >
-      {size && size.height > 8 ? children(size) : null}
-    </View>
-  );
 }

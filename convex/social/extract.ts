@@ -105,10 +105,11 @@ export function extractPost(platform: Platform, row: JsonObject): ExtractedPost 
       const text = str(row["commentary"]);
       return {
         platformPostId: id,
-        kind: "post",
+        kind: str(row["kind"]) ?? "post",
         title: firstLine(text),
         text,
-        permalink: `https://www.linkedin.com/feed/update/${id}/`,
+        permalink: str(row["permalink"]) ?? (id.startsWith("urn:li:") ? `https://www.linkedin.com/feed/update/${id}/` : undefined),
+        thumbnailUrl: str(row["thumbnailUrl"]),
         publishedAt,
       };
     }
@@ -168,15 +169,21 @@ export type ExtractedComment = {
 
 /** Reads the record each adapter's comments.list returns. Field names differ per platform. */
 export function extractComment(row: JsonObject, now: number): ExtractedComment | null {
-  const id = str(row["id"]) ?? str(row["commentUrn"]);
+  // Prefer LinkedIn's composite commentUrn over its short numeric id, since replies require the URN.
+  const id = str(row["commentUrn"]) ?? str(row["id"]);
   const text = str(row["text"]) ?? str(row["textDisplay"]);
   if (!id || !text) return null;
-  // LinkedIn comments carry no timestamp in this response; treat them as seen now.
-  const publishedAt = time(row["createdAt"]) ?? time(row["publishedAt"]) ?? time(row["created_at"]) ?? time(row["timestamp"]) ?? now;
+  const publishedAt =
+    time(row["createdAt"]) ??
+    time(row["publishedAt"]) ??
+    time(row["created_at"]) ??
+    time(row["timestamp"]) ??
+    time(obj(row["created"])["time"]) ??
+    now;
   const authorName = str(row["authorName"]) ?? str(row["authorDisplayName"]);
   const authorHandle = str(row["authorHandle"]) ?? str(row["username"]);
   const authorId = str(row["author_id"]) ?? str(row["actor"]);
-  const likes = row["likeCount"] ?? obj(row["public_metrics"])["like_count"];
+  const likes = row["likeCount"] ?? row["like_count"] ?? obj(row["public_metrics"])["like_count"];
   return {
     id,
     text,

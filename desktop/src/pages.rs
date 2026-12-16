@@ -151,16 +151,70 @@ pub fn posts(s: &App) -> El {
     ui::page("posts", Some(bar), list)
 }
 
+fn inbox_limitation(s: &App) -> Option<String> {
+    let filter = s.inbox_filter.as_str();
+    if filter == "tiktok" {
+        return Some("TikTok doesn't share comments with other apps.".into());
+    }
+    let direct: Vec<&Json> = s
+        .accounts()
+        .iter()
+        .filter(|account| account["source"] == "direct" && (filter == "all" || account["platform"].as_str() == Some(filter)))
+        .collect();
+    if direct.is_empty() {
+        return None;
+    }
+    let blocked = direct
+        .iter()
+        .filter(|account| {
+            account["platform"].as_str() == Some("tiktok")
+                || account["limited"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("comments")))
+        })
+        .count();
+    if blocked == 0 || blocked < direct.len() {
+        return None;
+    }
+    if filter == "all" {
+        return Some("Your connected accounts aren't sharing comments right now.".into());
+    }
+    if filter == "linkedin" && direct.iter().all(|account| account["kind"].as_str() == Some("profile")) {
+        return Some("LinkedIn doesn't share comments for personal profiles.".into());
+    }
+    Some(format!("{} isn't sharing comments for this account right now.", theme::platform_label(filter)))
+}
+
 pub fn inbox(s: &App) -> El {
-    let bar = row()
+    let state_chips = row()
         .gap(8.0)
         .child(ui::chip("inbox-open", "Open", s.inbox_open_only).on_press(|s: &mut App| s.inbox_open_only = true))
         .child(ui::chip("inbox-everything", "All", !s.inbox_open_only).on_press(|s: &mut App| s.inbox_open_only = false));
+    let bar = row()
+        .gap(24.0)
+        .flex_wrap()
+        .child(state_chips)
+        .child(platform_chips("inbox-filter", &s.inbox_filter, |s, value| s.inbox_filter = value));
     let Some(page) = s.query("comments:list", s.inbox_args()) else { return ui::page("inbox", Some(bar), el()) };
     let comments = page["page"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut list = col().px(24.0).pb(32.0);
     if comments.is_empty() {
-        list = list.child(ui::empty(if s.inbox_open_only { "All caught up." } else { "No comments yet." }));
+        let limitation = inbox_limitation(s);
+        let msg = limitation
+            .clone()
+            .unwrap_or_else(|| if s.inbox_open_only { "All caught up.".into() } else { "No comments yet.".into() });
+        let mut actions = row().gap(8.0);
+        if s.inbox_open_only && limitation.is_none() {
+            actions = actions.child(ui::button("inbox-show-all", "Show all", ui::Kind::Outline).on_press(|s: &mut App| s.inbox_open_only = false));
+        }
+        if s.inbox_filter != "tiktok" {
+            let syncing = s.syncing();
+            actions = actions.child(
+                ui::button("inbox-sync", if syncing { "Syncing" } else { "Sync" }, ui::Kind::Outline)
+                    .on_press(|s: &mut App| s.mutate("accounts:syncNow", json!({}))),
+            );
+        }
+        list = list.child(col().gap(12.0).child(ui::empty(&msg)).child(actions));
     }
     for comment in comments {
         let id = comment["_id"].as_str().unwrap_or("").to_string();
@@ -292,10 +346,16 @@ fn account_status(account: &Json, syncing: bool) -> (String, bool) {
         "syncing" if syncing => ("Syncing".into(), false),
         "reconnect" => ("Sign in again".into(), true),
         "error" => (account["lastError"].as_str().unwrap_or("Sync failed").to_string(), true),
-        _ => match account["limited"].as_array().filter(|limited| !limited.is_empty()) {
-            Some(limited) => (format!("No access to {}", limited.iter().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")), false),
-            None => (if account["source"] == "demo" { "Demo data" } else { "Connected" }.to_string(), false),
-        },
+        _ => {
+            if account["publishOnly"].as_bool() == Some(true) {
+                ("Publishing only".into(), false)
+            } else {
+                match account["limited"].as_array().filter(|limited| !limited.is_empty()) {
+                    Some(limited) => (format!("No access to {}", limited.iter().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")), false),
+                    None => (if account["source"] == "demo" { "Demo data" } else { "Connected" }.to_string(), false),
+                }
+            }
+        }
     }
 }
 
@@ -313,6 +373,7 @@ pub fn accounts(s: &App) -> El {
     let accounts = s.accounts();
     let available = s.query("connectStore:availability", json!({}));
     let pages_available = s.query("connectStore:pagesAvailable", json!({})).is_some_and(|v| v == true);
+    let dma_available = s.query("connectStore:dmaAvailable", json!({})).is_some_and(|v| v == true);
     let mut list = col().px(24.0).pt(20.0).pb(32.0).gap(18.0);
     for platform in theme::PLATFORMS {
         let own: Vec<&Json> = accounts.iter().filter(|account| account["platform"] == platform).collect();
@@ -324,13 +385,13 @@ pub fn accounts(s: &App) -> El {
             let another = has_direct;
             head = head.child(
                 ui::button(format!("connect-{platform}"), if has_direct { "Add another" } else { "Connect" }, if has_direct { ui::Kind::Outline } else { ui::Kind::Primary })
-                    .on_press(move |s: &mut App| s.send(Cmd::Connect { platform: platform.to_string(), another, pages: false })),
+                    .on_press(move |s: &mut App| s.send(Cmd::Connect { platform: platform.to_string(), another, pages: false, dma: false, account_id: None })),
             );
         }
         if platform == "linkedin" && pages_available {
             head = head.child(
                 ui::button("connect-linkedin-pages", "Add a Page", ui::Kind::Outline)
-                    .on_press(|s: &mut App| s.send(Cmd::Connect { platform: "linkedin".into(), another: false, pages: true })),
+                    .on_press(|s: &mut App| s.send(Cmd::Connect { platform: "linkedin".into(), another: false, pages: true, dma: false, account_id: None })),
             );
         }
         section = section.child(head);
@@ -346,7 +407,8 @@ pub fn accounts(s: &App) -> El {
             let (status, alert) = account_status(account, running);
             let mut details: Vec<String> = Vec::new();
             if let Some(followers) = account["followers"].as_f64().filter(|v| *v > 0.0) {
-                details.push(format!("{} followers", fmt::compact(followers)));
+                let unit = if (followers - 1.0).abs() < f64::EPSILON { "follower" } else { "followers" };
+                details.push(format!("{} {unit}", fmt::compact(followers)));
             }
             if let Some(synced) = account["lastSyncedAt"].as_f64() {
                 details.push(format!("updated {}", fmt::relative_time(synced, s.now)));
@@ -366,9 +428,16 @@ pub fn accounts(s: &App) -> El {
                 if account["status"] == "reconnect" && (if page { pages_available } else { can_connect }) {
                     actions = actions.child(
                         ui::button(format!("reconnect-{id}"), "Sign in again", ui::Kind::Primary)
-                            .on_press(move |s: &mut App| s.send(Cmd::Connect { platform: platform.to_string(), another: false, pages: page })),
+                            .on_press(move |s: &mut App| s.send(Cmd::Connect { platform: platform.to_string(), another: false, pages: page, dma: false, account_id: None })),
                     );
                 } else {
+                    if account["publishOnly"].as_bool() == Some(true) && dma_available {
+                        let dma_id = id.clone();
+                        actions = actions.child(
+                            ui::button(format!("sync-posts-{id}"), "Sync posts", ui::Kind::Primary)
+                                .on_press(move |s: &mut App| s.send(Cmd::Connect { platform: "linkedin".into(), another: false, pages: false, dma: true, account_id: Some(dma_id.clone()) })),
+                        );
+                    }
                     let sync_id = id.clone();
                     actions = actions.child(
                         ui::button(format!("sync-{id}"), "Sync", ui::Kind::Outline).on_press(move |s: &mut App| s.mutate("accounts:syncNow", json!({ "accountId": sync_id }))),

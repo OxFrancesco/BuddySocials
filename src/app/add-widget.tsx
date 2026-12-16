@@ -13,9 +13,11 @@ import { Widget, tileSize } from "@/widgets/registry";
 const CORNER = 32;
 
 /** Gallery entries: one per widget type, and one per chart for the platform mix. */
-type Entry = { key: string; type: WidgetType; config?: Partial<WidgetConfig> };
+type Entry = { key: string; type: WidgetType; config?: Partial<WidgetConfig>; sample: ReturnType<typeof newWidget> };
 const ENTRIES: Entry[] = WIDGET_TYPES.flatMap((type): Entry[] =>
-  type === "mix" ? MIX_CHARTS.map((chart) => ({ key: `mix-${chart}`, type, config: { chart } })) : [{ key: type, type }],
+  type === "mix"
+    ? MIX_CHARTS.map((chart) => ({ key: `mix-${chart}`, type, config: { chart }, sample: newWidget(type, `preview-mix-${chart}`, { chart }) }))
+    : [{ key: type, type, sample: newWidget(type, `preview-${type}`) }],
 );
 
 /**
@@ -28,17 +30,17 @@ export default function AddWidget() {
   const layout = useLayout();
 
   return (
-    <ScrollView
-      style={{ backgroundColor: color.bg }}
-      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24, paddingHorizontal: GRID_PAD, gap: 20 }}
-    >
+    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+      <ScrollView
+        style={{ backgroundColor: color.bg }}
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.bottom + 24, paddingHorizontal: GRID_PAD, gap: 20 }}
+      >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Display size={24}>Add widget</Display>
         <Button testID="close-gallery" size="sm" variant="outline" label="Close" onPress={() => router.back()} />
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: grid.gap, rowGap: 20 }}>
-        {ENTRIES.map(({ key, type, config }) => {
-          const sample = newWidget(type, `preview-${key}`, config);
+        {ENTRIES.map(({ key, type, config, sample }) => {
           const size = tileSize(sample, grid);
           return (
             <Pressable
@@ -78,5 +80,6 @@ export default function AddWidget() {
         })}
       </View>
     </ScrollView>
+    </View>
   );
 }
