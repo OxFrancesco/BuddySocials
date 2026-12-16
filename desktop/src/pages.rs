@@ -151,16 +151,70 @@ pub fn posts(s: &App) -> El {
     ui::page("posts", Some(bar), list)
 }
 
+fn inbox_limitation(s: &App) -> Option<String> {
+    let filter = s.inbox_filter.as_str();
+    if filter == "tiktok" {
+        return Some("TikTok doesn't share comments with other apps.".into());
+    }
+    let direct: Vec<&Json> = s
+        .accounts()
+        .iter()
+        .filter(|account| account["source"] == "direct" && (filter == "all" || account["platform"].as_str() == Some(filter)))
+        .collect();
+    if direct.is_empty() {
+        return None;
+    }
+    let blocked = direct
+        .iter()
+        .filter(|account| {
+            account["platform"].as_str() == Some("tiktok")
+                || account["limited"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("comments")))
+        })
+        .count();
+    if blocked == 0 || blocked < direct.len() {
+        return None;
+    }
+    if filter == "all" {
+        return Some("Your connected accounts aren't sharing comments right now.".into());
+    }
+    if filter == "linkedin" && direct.iter().all(|account| account["kind"].as_str() == Some("profile")) {
+        return Some("LinkedIn doesn't share comments for personal profiles.".into());
+    }
+    Some(format!("{} isn't sharing comments for this account right now.", theme::platform_label(filter)))
+}
+
 pub fn inbox(s: &App) -> El {
-    let bar = row()
+    let state_chips = row()
         .gap(8.0)
         .child(ui::chip("inbox-open", "Open", s.inbox_open_only).on_press(|s: &mut App| s.inbox_open_only = true))
         .child(ui::chip("inbox-everything", "All", !s.inbox_open_only).on_press(|s: &mut App| s.inbox_open_only = false));
+    let bar = row()
+        .gap(24.0)
+        .flex_wrap()
+        .child(state_chips)
+        .child(platform_chips("inbox-filter", &s.inbox_filter, |s, value| s.inbox_filter = value));
     let Some(page) = s.query("comments:list", s.inbox_args()) else { return ui::page("inbox", Some(bar), el()) };
     let comments = page["page"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut list = col().px(24.0).pb(32.0);
     if comments.is_empty() {
-        list = list.child(ui::empty(if s.inbox_open_only { "All caught up." } else { "No comments yet." }));
+        let limitation = inbox_limitation(s);
+        let msg = limitation
+            .clone()
+            .unwrap_or_else(|| if s.inbox_open_only { "All caught up.".into() } else { "No comments yet.".into() });
+        let mut actions = row().gap(8.0);
+        if s.inbox_open_only && limitation.is_none() {
+            actions = actions.child(ui::button("inbox-show-all", "Show all", ui::Kind::Outline).on_press(|s: &mut App| s.inbox_open_only = false));
+        }
+        if s.inbox_filter != "tiktok" {
+            let syncing = s.syncing();
+            actions = actions.child(
+                ui::button("inbox-sync", if syncing { "Syncing" } else { "Sync" }, ui::Kind::Outline)
+                    .on_press(|s: &mut App| s.mutate("accounts:syncNow", json!({}))),
+            );
+        }
+        list = list.child(col().gap(12.0).child(ui::empty(&msg)).child(actions));
     }
     for comment in comments {
         let id = comment["_id"].as_str().unwrap_or("").to_string();

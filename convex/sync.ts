@@ -13,6 +13,16 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { metricsFor, postsWithMetrics } from "./social/batch";
 import { adapterFor, openCredential, sealCredential, socialFor, supports } from "./social/client";
+import {
+  replyInstagram,
+  replyX,
+  replyYouTube,
+  syncInstagramComments,
+  syncLinkedInComments,
+  syncXComments,
+  syncYouTubeComments,
+  type SyncedComment,
+} from "./social/comments";
 import { refreshIfNeeded } from "./social/oauth";
 import { refreshPagesToken } from "./social/linkedinPages";
 import type { PlatformCredential } from "./social/client";
@@ -123,7 +133,7 @@ async function instagramViews(postId: string, accessToken: string): Promise<Metr
 }
 
 export const syncAccount = internalAction({
-  args: { accountId: v.id("accounts"), backfill: v.boolean() },
+  args: { accountId: v.id("accounts"), backfill: v.boolean(), refreshComments: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     // Loading refreshes the token, which fails when the sign-in was revoked or expired.
     // That has to end the sync like any other failure, or the account stays "syncing".
@@ -280,61 +290,134 @@ export const syncAccount = internalAction({
 
       // 4. Comments.
       if (supports(manifest, "comments.read", platform)) {
-        // Last 30 days, plus the latest few posts so a quiet month still fills the inbox. X bills every read.
-        const latest = platform === "x" ? [] : [...posts].sort((a, b) => b.publishedAt - a.publishedAt).slice(0, 10);
-        const candidates = [...new Map([...posts.filter((post) => now - post.publishedAt < COMMENT_WINDOW), ...latest].map((post) => [post.platformPostId, post])).values()];
-        // Only posts whose comment count moved since the last sync. The first sync of each UTC day
-        // reads them all to catch edits and deletions, except on X where every read is billed.
-        const sweep = args.backfill || (platform !== "x" && (account.lastSyncedAt === undefined || dayKey(account.lastSyncedAt) !== dayKey(now)));
-        const counted = new Map(withMetrics.map((post) => [post.platformPostId, post.counters.comments]));
-        const recent = sweep
-          ? candidates
-          : candidates.filter((post) => {
-              const count = counted.get(post.platformPostId);
-              return count === undefined || count !== previousComments.get(post.platformPostId);
+        const doneBefore = args.backfill ? now - (adapter.id === "demo" ? 1 : 30) * DAY : undefined;
+        let syncedComments: SyncedComment[] = [];
+
+        if (direct && platform === "youtube") {
+          const result = await syncYouTubeComments(account, direct, new Set(posts.map((post) => post.platformPostId)), now);
+          if (result.limited) limited.push("comments");
+          if (result.extraPosts && result.extraPosts.length > 0) {
+            for (const batch of chunks(result.extraPosts, CHUNK)) {
+              await ctx.runMutation(internal.ingest.posts, {
+                accountId: account._id,
+                takenAt: now,
+                deltaDaily: false,
+                posts: batch,
+              });
+            }
+          }
+          syncedComments = result.items;
+        } else {
+          const counted = new Map(withMetrics.map((post) => [post.platformPostId, post.counters.comments]));
+          const byNewest = [...posts].sort((a, b) => b.publishedAt - a.publishedAt);
+          const withComments = byNewest.filter((post) => (counted.get(post.platformPostId) ?? 0) > 0).slice(0, 25);
+          const windowMs = platform === "x" ? 7 * DAY : COMMENT_WINDOW;
+          const unknownCount = byNewest.filter((post) => counted.get(post.platformPostId) === undefined);
+          const fallbackPool = [
+            ...unknownCount.filter((post) => now - post.publishedAt < windowMs),
+            ...(platform === "x" ? [] : unknownCount.slice(0, 10)),
+          ];
+          const candidates = [
+            ...new Map([...withComments, ...fallbackPool].map((post) => [post.platformPostId, post])).values(),
+          ];
+          const sweep =
+            args.backfill ||
+            args.refreshComments === true ||
+            (platform !== "x" && (account.lastSyncedAt === undefined || dayKey(account.lastSyncedAt) !== dayKey(now)));
+          const recent = sweep
+            ? candidates
+            : candidates.filter((post) => {
+                const count = counted.get(post.platformPostId);
+                return count === undefined || count !== previousComments.get(post.platformPostId);
+              });
+
+          if (direct && platform === "instagram") {
+            if (recent.length === 0) {
+              limited.push(...(account.limited ?? []).filter((name) => name === "comments"));
+            } else {
+              const result = await syncInstagramComments(account, direct, recent, counted, now);
+              if (result.limited) limited.push("comments");
+              syncedComments = result.items;
+            }
+          } else if (direct && platform === "x") {
+            if (recent.length === 0) {
+              limited.push(...(account.limited ?? []).filter((name) => name === "comments"));
+            } else {
+              const result = await syncXComments(account, direct, recent, counted, now);
+              if (result.limited) limited.push("comments");
+              syncedComments = result.items;
+            }
+          } else if (direct && platform === "linkedin") {
+            const result = await syncLinkedInComments(
+              account,
+              direct,
+              credential?.scopes ?? account.scopes,
+              recent,
+              counted,
+              now,
+            );
+            if (result.limited) limited.push("comments");
+            else if (recent.length === 0) limited.push(...(account.limited ?? []).filter((name) => name === "comments"));
+            syncedComments = result.items;
+          } else {
+            const ownHandle = account.handle.replace(/^@/, "").toLowerCase();
+            // Some posts have comments turned off; only flag comments when every post refuses them.
+            let refused = 0;
+            const lists = await mapLimit(recent, 4, async (post): Promise<SyncedComment[]> => {
+              const page = await part("comments", () =>
+                social.comments.list(platformPostRef({ ...ref, postId: post.platformPostId }), { limit: COMMENTS_PER_POST }).catch((error: unknown) => {
+                  // A post deleted since it was listed has no comments to read; the rest still do.
+                  if (error instanceof SocialError && (error.code === "not_found" || error.code === "gone")) return { items: [] };
+                  throw error;
+                }),
+              );
+              if (page === undefined) refused += 1;
+              const extracted = (page?.items ?? []).flatMap((item) => {
+                const comment = extractComment(item, now);
+                return comment === null ? [] : [comment];
+              });
+              const isOwn = (comment: (typeof extracted)[number]) =>
+                comment.authorId === account.platformAccountId ||
+                comment.authorHandle?.replace(/^@/, "").toLowerCase() === ownHandle ||
+                comment.authorName?.toLowerCase() === account.displayName.toLowerCase();
+              const ownerReplyTo = new Map<string, { text: string; at: number }>();
+              for (const comment of extracted) {
+                if (!isOwn(comment) || !comment.parentId) continue;
+                const prev = ownerReplyTo.get(comment.parentId);
+                if (!prev || comment.publishedAt > prev.at) {
+                  ownerReplyTo.set(comment.parentId, { text: comment.text, at: comment.publishedAt });
+                }
+              }
+              return extracted.flatMap((comment): SyncedComment[] => {
+                if (isOwn(comment)) return [];
+                const existingReply = ownerReplyTo.get(comment.id);
+                return [
+                  {
+                    platformPostId: post.platformPostId,
+                    platformCommentId: comment.id,
+                    ...(comment.parentId ? { parentId: comment.parentId } : {}),
+                    authorName: comment.authorName ?? comment.authorHandle ?? "Someone",
+                    ...(comment.authorHandle ? { authorHandle: comment.authorHandle } : {}),
+                    text: comment.text,
+                    publishedAt: comment.publishedAt,
+                    ...(comment.likeCount !== undefined ? { likeCount: comment.likeCount } : {}),
+                    ...(existingReply ? { existingReply } : {}),
+                  },
+                ];
+              });
             });
-        const ownHandle = account.handle.replace(/^@/, "").toLowerCase();
-        // Some posts have comments turned off; only flag comments when every post refuses them.
-        let refused = 0;
-        const lists = await mapLimit(recent, 4, async (post) => {
-          const page = await part("comments", () =>
-            social.comments.list(platformPostRef({ ...ref, postId: post.platformPostId }), { limit: COMMENTS_PER_POST }).catch((error: unknown) => {
-              // A post deleted since it was listed has no comments to read; the rest still do.
-              if (error instanceof SocialError && (error.code === "not_found" || error.code === "gone")) return { items: [] };
-              throw error;
-            }),
-          );
-          if (page === undefined) refused += 1;
-          return (page?.items ?? []).flatMap((item) => {
-            const comment = extractComment(item, now);
-            if (comment === null) return [];
-            const own =
-              comment.authorId === account.platformAccountId ||
-              comment.authorHandle?.replace(/^@/, "").toLowerCase() === ownHandle ||
-              comment.authorName?.toLowerCase() === account.displayName.toLowerCase();
-            if (own) return [];
-            return [
-              {
-                platformPostId: post.platformPostId,
-                platformCommentId: comment.id,
-                ...(comment.parentId ? { parentId: comment.parentId } : {}),
-                authorName: comment.authorName ?? comment.authorHandle ?? "Someone",
-                ...(comment.authorHandle ? { authorHandle: comment.authorHandle } : {}),
-                text: comment.text,
-                publishedAt: comment.publishedAt,
-                ...(comment.likeCount !== undefined ? { likeCount: comment.likeCount } : {}),
-              },
-            ];
-          });
-        });
-        if (recent.length === 0) limited.push(...(account.limited ?? []).filter((name) => name === "comments"));
-        else if (refused < recent.length) limited.splice(0, limited.length, ...limited.filter((name) => name !== "comments"));
-        for (const batch of chunks(lists.flat(), 100)) {
+            if (recent.length === 0) limited.push(...(account.limited ?? []).filter((name) => name === "comments"));
+            else if (refused < recent.length) limited.splice(0, limited.length, ...limited.filter((name) => name !== "comments"));
+            syncedComments = lists.flat();
+          }
+        }
+
+        for (const batch of chunks(syncedComments, 100)) {
           await ctx.runMutation(internal.ingest.comments, {
             accountId: account._id,
             platform,
             items: batch,
-            ...(args.backfill ? { doneBefore: now - (adapter.id === "demo" ? 1 : 3) * DAY } : {}),
+            ...(doneBefore !== undefined ? { doneBefore } : {}),
           });
         }
       }
@@ -366,20 +449,47 @@ export const sendReply = internalAction({
       // Inside the try: a failed token refresh has to mark the reply failed, not leave it "sending".
       const loaded = await load(ctx, target.comment.accountId);
       if (loaded === null) return null;
-      const { account, social } = loaded;
-      await social.comments.reply(
-        {
-          ...platformPostRef({
-            ...connectedAccountRef({ backend: "default", platform: account.platform, accountId: account.platformAccountId }),
-            postId: target.post.platformPostId,
-          }),
-          kind: "comment",
-          commentId: target.comment.platformCommentId,
-        },
-        { text: target.comment.reply.text },
-      );
+      const { account, social, credential } = loaded;
+      const replyText = target.comment.reply.text;
+      if (account.source === "direct" && credential !== null) {
+        if (account.platform === "youtube") {
+          await replyYouTube(credential.accessToken, target.comment.parentId ?? target.comment.platformCommentId, replyText);
+        } else if (account.platform === "instagram") {
+          await replyInstagram(credential.accessToken, target.comment.platformCommentId, replyText);
+        } else if (account.platform === "x") {
+          await replyX(credential.accessToken, target.comment.platformCommentId, replyText);
+        } else {
+          await social.comments.reply(
+            {
+              ...platformPostRef({
+                ...connectedAccountRef({ backend: "default", platform: account.platform, accountId: account.platformAccountId }),
+                postId: target.post.platformPostId,
+              }),
+              kind: "comment",
+              commentId: target.comment.platformCommentId,
+            },
+            { text: replyText },
+          );
+        }
+      } else {
+        await social.comments.reply(
+          {
+            ...platformPostRef({
+              ...connectedAccountRef({ backend: "default", platform: account.platform, accountId: account.platformAccountId }),
+              postId: target.post.platformPostId,
+            }),
+            kind: "comment",
+            commentId: target.comment.platformCommentId,
+          },
+          { text: replyText },
+        );
+      }
       await ctx.runMutation(internal.comments.replyResult, { commentId: args.commentId });
     } catch (error) {
+      console.error(
+        `reply ${target.comment.platform}`,
+        error instanceof SocialError ? `${error.code} ${error.operation ?? ""} ${error.message}` : String(error),
+      );
       await ctx.runMutation(internal.comments.replyResult, {
         commentId: args.commentId,
         error: errorMessage(error).message,

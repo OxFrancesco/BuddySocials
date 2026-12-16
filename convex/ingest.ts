@@ -261,6 +261,8 @@ export const comments = internalMutation({
         text: v.string(),
         publishedAt: v.number(),
         likeCount: v.optional(v.number()),
+        /** Set when the account owner already replied directly on the platform. */
+        existingReply: v.optional(v.object({ text: v.string(), at: v.number() })),
       }),
     ),
   },
@@ -280,7 +282,7 @@ export const comments = internalMutation({
       }
       const postId = postIds.get(item.platformPostId);
       if (!postId) continue;
-      const { platformPostId: _ignored, ...fields } = item;
+      const { platformPostId: _ignored, existingReply, ...fields } = item;
       const existing = await ctx.db
         .query("comments")
         .withIndex("by_account_and_platformCommentId", (q) =>
@@ -294,10 +296,27 @@ export const comments = internalMutation({
           accountId: account._id,
           postId,
           platform: args.platform,
-          state: args.doneBefore !== undefined && item.publishedAt < args.doneBefore ? "done" : "open",
+          state:
+            existingReply !== undefined
+              ? "replied"
+              : args.doneBefore !== undefined && item.publishedAt < args.doneBefore
+                ? "done"
+                : "open",
+          ...(existingReply !== undefined ? { reply: { text: existingReply.text, at: existingReply.at, status: "sent" } } : {}),
         });
       } else {
-        await ctx.db.patch("comments", existing._id, { text: item.text, likeCount: item.likeCount });
+        const patch: Partial<Doc<"comments">> = { text: item.text, likeCount: item.likeCount };
+        if (existing.authorName === "Someone" && item.authorName !== "Someone") {
+          patch.authorName = item.authorName;
+          if (item.authorHandle) patch.authorHandle = item.authorHandle;
+        } else if (!existing.authorHandle && item.authorHandle) {
+          patch.authorHandle = item.authorHandle;
+        }
+        if (existing.reply === undefined && existingReply !== undefined) {
+          patch.state = "replied";
+          patch.reply = { text: existingReply.text, at: existingReply.at, status: "sent" };
+        }
+        await ctx.db.patch("comments", existing._id, patch);
       }
     }
   },

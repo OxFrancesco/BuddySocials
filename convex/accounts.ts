@@ -23,13 +23,22 @@ export const SYNC_STALE_MS = 5 * MINUTE;
  * Marks the account as syncing and starts the sync, unless one is already running.
  * Every sync starts here, so two never run for the same account and race on token refresh.
  */
-async function claimSync(ctx: MutationCtx, account: Doc<"accounts">, backfill: boolean): Promise<boolean> {
+async function claimSync(
+  ctx: MutationCtx,
+  account: Doc<"accounts">,
+  backfill: boolean,
+  refreshComments = false,
+): Promise<boolean> {
   const now = Date.now();
   const running =
     account.status === "syncing" && account.syncStartedAt !== undefined && now - account.syncStartedAt < SYNC_STALE_MS;
   if (running) return false;
   await ctx.db.patch("accounts", account._id, { status: "syncing", syncStartedAt: now });
-  await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: account._id, backfill });
+  await ctx.scheduler.runAfter(0, internal.sync.syncAccount, {
+    accountId: account._id,
+    backfill,
+    ...(refreshComments ? { refreshComments: true } : {}),
+  });
   return true;
 }
 
@@ -120,7 +129,7 @@ export const syncNow = mutation({
       if (args.accountId !== undefined && account._id !== args.accountId) continue;
       // A dead sign-in can't sync; only an explicit request for that account retries it.
       if (account.status === "reconnect" && args.accountId === undefined) continue;
-      await claimSync(ctx, account, false);
+      await claimSync(ctx, account, false, true);
     }
   },
 });

@@ -117,6 +117,8 @@ export default defineSchema({
   })
     .index("by_owner_and_publishedAt", ["owner", "publishedAt"])
     .index("by_owner_and_state_and_publishedAt", ["owner", "state", "publishedAt"])
+    .index("by_owner_and_platform_and_publishedAt", ["owner", "platform", "publishedAt"])
+    .index("by_owner_and_platform_and_state_and_publishedAt", ["owner", "platform", "state", "publishedAt"])
     .index("by_post_and_publishedAt", ["postId", "publishedAt"])
     .index("by_account_and_platformCommentId", ["accountId", "platformCommentId"]),
 
