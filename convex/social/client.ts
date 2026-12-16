@@ -79,7 +79,7 @@ export function adapterFor(
 }
 
 export function socialFor(adapter: SocialAdapter<unknown>) {
-  return createSocial({ backend: adapter });
+  return createSocial({ backend: adapter, concurrency: 10 });
 }
 
 export function supports(manifest: CapabilityManifest, operation: string, platform: string): boolean {

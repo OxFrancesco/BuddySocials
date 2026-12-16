@@ -20,7 +20,8 @@ function platformArg(platform: WidgetBodyProps["config"]["platform"]) {
 export function TopPostsBody({ config, height, cols }: WidgetBodyProps) {
   const hour = useHour();
   const rowHeight = 44;
-  const perColumn = Math.max(1, Math.floor((height - 40) / rowHeight));
+  // Frame consumes 60px (32 padding + 4 border + ~14 title + 10 gap); leave 4px headroom for font metrics.
+  const perColumn = Math.max(1, Math.floor((height - 64) / rowHeight));
   const columns = cols >= 4 ? 2 : 1;
   const posts = useSyncedQuery(api.dashboard.topPosts, {
     since: hour - config.range * 86_400_000,
@@ -52,7 +53,9 @@ export function TopPostsBody({ config, height, cols }: WidgetBodyProps) {
                 </Body>
                 <Byline platform={post.platform} accountId={post.accountId} parts={[]} />
               </View>
-              <Body style={{ fontSize: 13 }}>{compact(post[metric] ?? 0)}</Body>
+              <Body numberOfLines={1} style={{ fontSize: 13, flexShrink: 0 }}>
+                {compact(post[metric] ?? 0)}
+              </Body>
             </Pressable>
           ))}
         </View>
@@ -89,11 +92,11 @@ export function LatestPostBody({ config, rows }: WidgetBodyProps) {
       </View>
       {rows > 1 && curve.length > 2 ? (
         <View style={{ flex: 1, marginHorizontal: -TILE_PAD }}>
-          <Sparkline data={curve} color={PLATFORM_COLOR[post.platform]} variant="gradient" animate style={{ flex: 1, minHeight: 0 }} />
+          <Sparkline data={curve} color={PLATFORM_COLOR[post.platform]} variant="gradient" animate style={{ flex: 1, minHeight: 0, height: undefined }} />
         </View>
       ) : null}
-      <View style={{ flex: rows > 1 ? 0 : 1, flexDirection: "row", gap: 16, alignItems: "flex-end" }}>
-        {stats.map(([label, value]) => (
+      <View style={{ flex: rows > 1 ? 0 : 1, flexDirection: "row", gap: 14, alignItems: "flex-end" }}>
+        {(rows === 1 && curve.length > 2 ? stats.slice(0, 2) : stats).map(([label, value]) => (
           <View key={label} style={{ gap: 2 }}>
             <Figure size={rows === 1 ? 18 : 22}>{compact(value)}</Figure>
             <Label size={10}>{label}</Label>
@@ -101,8 +104,8 @@ export function LatestPostBody({ config, rows }: WidgetBodyProps) {
         ))}
         {rows === 1 && curve.length > 2 ? (
           // One row: the growth curve fills the space beside the numbers, out to the tile edge.
-          <View style={{ flex: 1, alignSelf: "stretch", marginRight: -TILE_PAD, marginBottom: -TILE_PAD, marginTop: 4 }}>
-            <Sparkline data={curve} color={PLATFORM_COLOR[post.platform]} variant="gradient" animate style={{ flex: 1, minHeight: 0 }} />
+          <View style={{ flex: 1, minWidth: 56, alignSelf: "stretch", marginRight: -TILE_PAD, marginBottom: -TILE_PAD, marginTop: 4 }}>
+            <Sparkline data={curve} color={PLATFORM_COLOR[post.platform]} variant="gradient" animate style={{ flex: 1, minHeight: 0, height: undefined }} />
           </View>
         ) : null}
       </View>
@@ -149,7 +152,7 @@ export function GoalsBody({ height }: WidgetBodyProps) {
   if (data === undefined) return <Loading />;
   const active = (data?.goals ?? []).filter((goal) => goal.state !== "missed");
   if (active.length === 0) return <Empty text="No goals yet" />;
-  const fit = Math.max(1, Math.floor((height - 40) / 46));
+  const fit = Math.max(1, Math.floor((height - 46) / 48));
   return (
     <Pressable
       testID="goals-widget"

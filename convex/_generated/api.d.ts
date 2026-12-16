@@ -38,6 +38,8 @@ import type * as social_comments from "../social/comments.js";
 import type * as social_demo from "../social/demo.js";
 import type * as social_extract from "../social/extract.js";
 import type * as social_facebook from "../social/facebook.js";
+import type * as social_fetch from "../social/fetch.js";
+import type * as social_linkedinDma from "../social/linkedinDma.js";
 import type * as social_linkedinPages from "../social/linkedinPages.js";
 import type * as social_oauth from "../social/oauth.js";
 import type * as social_probe from "../social/probe.js";
@@ -83,6 +85,8 @@ declare const fullApi: ApiFromModules<{
   "social/demo": typeof social_demo;
   "social/extract": typeof social_extract;
   "social/facebook": typeof social_facebook;
+  "social/fetch": typeof social_fetch;
+  "social/linkedinDma": typeof social_linkedinDma;
   "social/linkedinPages": typeof social_linkedinPages;
   "social/oauth": typeof social_oauth;
   "social/probe": typeof social_probe;

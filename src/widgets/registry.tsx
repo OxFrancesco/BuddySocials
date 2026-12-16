@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { memo, type ComponentType } from "react";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
 import { WIDGET_SIZES, type WidgetConfig, type WidgetInstance, type WidgetType } from "@shared/widgets";
 import { GoalsBody, InboxBody, LatestPostBody, TopPostsBody } from "./content";
@@ -35,7 +35,7 @@ export function tileSize(widget: Pick<WidgetInstance, "size">, grid: Cell) {
   };
 }
 
-export function Widget({ widget, grid, onPress, sizeOverride }: { widget: WidgetInstance; grid: Cell; onPress?: () => void; sizeOverride?: { width: number; height: number } }) {
+export const Widget = memo(function Widget({ widget, grid, onPress, sizeOverride }: { widget: WidgetInstance; grid: Cell; onPress?: () => void; sizeOverride?: { width: number; height: number } }) {
   const entry = BODIES[widget.type];
   const size = tileSize(widget, grid);
   const width = sizeOverride?.width ?? size.width;
@@ -48,4 +48,4 @@ export function Widget({ widget, grid, onPress, sizeOverride }: { widget: Widget
       <entry.Body config={widget.config} width={width} height={height} cols={size.cols} rows={size.rows} />
     </Frame>
   );
-}
+});

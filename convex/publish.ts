@@ -258,6 +258,29 @@ export const deliver = internalAction({
           ...(outcome.url ? { permalink: outcome.url } : {}),
           ...youtubeLink,
         });
+        // Personal LinkedIn tokens are publish-only unless r_member_social is granted; record the post locally so it appears in Posts immediately.
+        if (account.platform === "linkedin") {
+          const postText = textForPlatform(draft.text, "linkedin", draft.platformText).trim();
+          const firstLine = postText.split("\n").find((line) => line.trim().length > 0)?.trim().slice(0, 140);
+          const now = Date.now();
+          await ctx.runMutation(internal.ingest.posts, {
+            accountId: account._id,
+            takenAt: now,
+            deltaDaily: false,
+            posts: [
+              {
+                platformPostId: outcome.post.postId,
+                kind: draft.media[0]?.kind ?? "post",
+                ...(firstLine ? { title: firstLine } : {}),
+                ...(postText ? { text: postText } : {}),
+                permalink: outcome.url ?? `https://www.linkedin.com/feed/update/${outcome.post.postId}/`,
+                publishedAt: now,
+                counters: {},
+                native: {},
+              },
+            ],
+          });
+        }
       } else if (outcome.state === "processing" && account.platform === "instagram") {
         // Nothing is posted until Instagram finishes, and the half-made post expires unpublished.
         throw new Error("Instagram is still processing the video. Publish again in a few minutes.");

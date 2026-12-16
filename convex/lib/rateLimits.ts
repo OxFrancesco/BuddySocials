@@ -10,8 +10,10 @@ import type { ActionCtx, MutationCtx } from "../_generated/server";
 const rateLimiter = new RateLimiter(components.rateLimiter, {
   /** Queuing a draft to platforms, now or on a schedule. */
   publish: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
-  /** "Sync now" and loading demo accounts; each starts platform reads. */
-  sync: { kind: "token bucket", rate: 12, period: HOUR, capacity: 4 },
+  /** Manual "Sync now" and loading demo accounts; each starts platform reads. */
+  sync: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
+  /** Automatic sync on app open, foreground resume, and foreground heartbeat. */
+  syncOnOpen: { kind: "token bucket", rate: 60, period: HOUR, capacity: 15 },
   /** Starting a platform sign-in. */
   oauthBegin: { kind: "token bucket", rate: 20, period: HOUR, capacity: 5 },
   /** Creating a storage upload URL. */
@@ -26,7 +28,16 @@ const rateLimiter = new RateLimiter(components.rateLimiter, {
   mcp: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 30 },
 });
 
-export type RateLimitName = "publish" | "sync" | "oauthBegin" | "uploadUrl" | "mediaImport" | "commentReply" | "youtubeUpdate" | "mcp";
+export type RateLimitName =
+  | "publish"
+  | "sync"
+  | "syncOnOpen"
+  | "oauthBegin"
+  | "uploadUrl"
+  | "mediaImport"
+  | "commentReply"
+  | "youtubeUpdate"
+  | "mcp";
 
 /** Spends one unit of `name` for `owner`, or throws a readable error saying when to try again. */
 export async function enforceRateLimit(ctx: MutationCtx | ActionCtx, name: RateLimitName, owner: string): Promise<void> {
@@ -35,4 +46,10 @@ export async function enforceRateLimit(ctx: MutationCtx | ActionCtx, name: RateL
   const seconds = Math.max(1, Math.ceil(status.retryAfter / 1000));
   const wait = seconds < 90 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`;
   throw new Error(`Too many requests. Try again in ${wait}.`);
+}
+
+/** Spends one unit of `name` for `owner`; returns false instead of throwing when throttled. */
+export async function tryRateLimit(ctx: MutationCtx | ActionCtx, name: RateLimitName, owner: string): Promise<boolean> {
+  const status = await rateLimiter.limit(ctx, name, { key: owner });
+  return status.ok;
 }

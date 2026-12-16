@@ -27,12 +27,14 @@ export function Chips<T extends string | number>({
   value,
   onChange,
   scroll = false,
+  bleed = 0,
   testIDPrefix,
 }: {
   options: readonly Option<T>[];
   value: T;
   onChange: (value: T) => void;
   scroll?: boolean;
+  bleed?: number;
   testIDPrefix?: string;
 }) {
   const items = options.map((option) => {
@@ -71,7 +73,12 @@ export function Chips<T extends string | number>({
   });
   if (scroll) {
     return (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={bleed ? { marginHorizontal: -bleed } : undefined}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: bleed }}
+      >
         {items}
       </ScrollView>
     );
