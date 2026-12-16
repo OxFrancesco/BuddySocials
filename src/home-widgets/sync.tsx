@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
 import { requestWidgetUpdate } from "react-native-android-widget";
 import { api } from "../../convex/_generated/api";
+import { isAccountSyncing } from "@/lib/sync";
 import { getWidgetToken, loadSnapshot, setWidgetToken } from "./snapshot";
 import { HOME_WIDGETS, renderHomeWidget } from "./task-handler";
 
@@ -20,8 +21,8 @@ async function refreshAll() {
 /**
  * Runs once after sign-in. On every platform it records who signed in. On
  * Android it also keeps the home screen widgets in step with the app: issues
- * the read-only widget token once, then redraws the widgets whenever the
- * dashboard data changes or the app goes to the background.
+ * the read-only widget token once, then redraws the widgets once after each
+ * sync settles or when the app goes to the background.
  */
 export function HomeWidgetSync() {
   const { isAuthenticated } = useConvexAuth();
@@ -29,6 +30,7 @@ export function HomeWidgetSync() {
   const accounts = useQuery(api.accounts.list, isAuthenticated ? {} : "skip");
   const open = useQuery(api.comments.openSummary, isAuthenticated ? {} : "skip");
   const issuing = useRef(false);
+  const tokenReady = useRef(false);
   const ensureProfile = useMutation(api.profiles.ensure);
   const ensured = useRef(false);
 
@@ -45,22 +47,31 @@ export function HomeWidgetSync() {
     issuing.current = true;
     void (async () => {
       if (!(await getWidgetToken())) await setWidgetToken(await issueToken({}));
+      tokenReady.current = true;
       await refreshAll();
-    })().finally(() => {
-      issuing.current = false;
-    });
+    })()
+      .catch(() => {})
+      .finally(() => {
+        issuing.current = false;
+      });
   }, [isAuthenticated, issueToken]);
 
+  const now = Date.now();
+  const syncing = accounts?.some((account) => isAccountSyncing(account, now)) ?? false;
   const lastSync = accounts?.reduce((max, account) => Math.max(max, account.lastSyncedAt ?? 0), 0);
+
   useEffect(() => {
-    if (Platform.OS !== "android" || !isAuthenticated || lastSync === undefined) return;
-    void refreshAll();
-  }, [isAuthenticated, lastSync, open?.count]);
+    if (Platform.OS !== "android" || !isAuthenticated || !tokenReady.current || lastSync === undefined || syncing) return;
+    const timer = setTimeout(() => {
+      void refreshAll().catch(() => {});
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [isAuthenticated, lastSync, open?.count, syncing]);
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "background") void refreshAll();
+      if (state === "background") void refreshAll().catch(() => {});
     });
     return () => subscription.remove();
   }, []);

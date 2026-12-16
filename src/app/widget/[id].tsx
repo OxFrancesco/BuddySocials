@@ -30,7 +30,7 @@ export default function EditWidget() {
   return (
     <ScrollView
       style={{ backgroundColor: color.bg }}
-      contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 24 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: insets.bottom + 24, gap: 24 }}
     >
       <Display size={24}>{definition.title}</Display>
       <View style={{ alignItems: "flex-start" }} pointerEvents="none">
@@ -52,7 +52,7 @@ export default function EditWidget() {
           <Chips
             testIDPrefix="chart"
             options={MIX_CHARTS.map((chart) => ({ value: chart, label: MIX_CHART_LABEL[chart] }))}
-            value={widget.config.chart ?? "days"}
+            value={widget.config.chart ?? "lines"}
             onChange={(chart) => set({ chart })}
           />
         </View>

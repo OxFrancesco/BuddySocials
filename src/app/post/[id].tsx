@@ -1,7 +1,7 @@
 import { useQuery } from "convex/react";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { Area, AreaChart, Tooltip, XAxis, YAxis } from "react-native-dither-kit";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,10 +18,22 @@ import { Byline } from "@/ui/byline";
 import { Body, Display, Figure, Label } from "@/ui/text";
 import { color } from "@/theme";
 
+const POST_CHART_CONFIG = { views: { label: "Views", color: color.coral } } as const;
+const POST_CHART_STYLE = { height: 180, minHeight: 0 } as const;
+const POST_CHART_MARGINS = { top: 8, right: 24, bottom: 22, left: 40 } as const;
+const formatGrouped = (value: number) => grouped(value);
+
 function formatNative(value: number, unit?: "seconds" | "minutes" | "percent") {
   if (unit === "seconds" || unit === "minutes") return durationLabel(value, unit);
   if (unit === "percent") return `${Math.round(value * (value <= 1 ? 100 : 1))}%`;
   return grouped(value);
+}
+
+function snapshotLabel(timestamp: number): string {
+  const date = new Date(timestamp);
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return `${day} · ${time}`;
 }
 
 export default function PostScreen() {
@@ -32,6 +44,15 @@ export default function PostScreen() {
   const post = useQuery(api.dashboard.post, { postId: id });
   const comments = useQuery(api.comments.forPost, { postId: id });
   const [selectedId, setSelectedId] = useState<Id<"comments"> | null>(null);
+
+  const chartData = useMemo(() => {
+    if (!post) return [];
+    return post.snapshots
+      .filter((point) => point.views !== null)
+      .map((point) => ({ at: point.at, label: snapshotLabel(point.at), views: point.views ?? 0 }));
+  }, [post]);
+
+  const formatTick = useCallback((value: unknown) => relativeTime(Number(value), now), [now]);
 
   if (post === undefined) return <View style={{ flex: 1, backgroundColor: color.bg }} />;
   if (post === null) {
@@ -46,7 +67,6 @@ export default function PostScreen() {
   const metrics = NATIVE_POST_METRICS[post.platform]
     .map((metric) => ({ ...metric, value: post.native[metric.name] }))
     .filter((metric): metric is typeof metric & { value: number } => typeof metric.value === "number" && metric.value > 0);
-  const curve = post.snapshots.filter((point) => point.views !== null);
   const selected = comments?.find((comment) => comment._id === selectedId) ?? null;
 
   const stats = (
@@ -59,20 +79,14 @@ export default function PostScreen() {
           </View>
         ))}
       </View>
-      {curve.length > 2 ? (
+      {chartData.length > 2 ? (
         <View style={{ gap: 8 }}>
           <Label>Views</Label>
-          <AreaChart
-            data={curve.map((point) => ({ at: point.at, views: point.views ?? 0 }))}
-            config={{ views: { label: "Views", color: color.coral } }}
-            style={{ height: 180, minHeight: 0 }}
-            margins={{ top: 8, right: 4, bottom: 22, left: 40 }}
-            animate
-          >
+          <AreaChart data={chartData} config={POST_CHART_CONFIG} style={POST_CHART_STYLE} margins={POST_CHART_MARGINS} animate>
             <Area dataKey="views" variant="gradient" />
-            <XAxis dataKey="at" maxTicks={4} tickFormatter={(value) => relativeTime(Number(value), now)} />
+            <XAxis dataKey="at" maxTicks={4} tickFormatter={formatTick} />
             <YAxis tickCount={3} tickFormatter={compact} />
-            <Tooltip labelKey="at" valueFormatter={(value) => grouped(value)} />
+            <Tooltip labelKey="label" valueFormatter={formatGrouped} />
           </AreaChart>
         </View>
       ) : null}
@@ -96,10 +110,10 @@ export default function PostScreen() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg }}>
+    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: insets.top + 12, paddingHorizontal: 16, paddingBottom: 32, gap: 24 }}
+        contentContainerStyle={{ paddingTop: 12, paddingHorizontal: 16, paddingBottom: 32, gap: 24 }}
       >
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <Button testID="post-back" size="sm" variant="outline" label="Back" onPress={() => router.back()} />

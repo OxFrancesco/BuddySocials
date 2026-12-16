@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
-import { enforceRateLimit } from "./lib/rateLimits";
+import { enforceRateLimit, tryRateLimit } from "./lib/rateLimits";
 import { PLATFORMS } from "../shared/platforms";
 
 const DEMO_PROFILES = {
@@ -17,19 +17,34 @@ const DEMO_PROFILES = {
 
 const MINUTE = 60_000;
 /** An action can die without reporting back (timeout, redeploy). After this long its claim is void. */
-export const SYNC_STALE_MS = 5 * MINUTE;
+export const SYNC_STALE_MS = 2 * MINUTE;
+
+/** Cooldowns for automatic sync when the user opens or returns to the app. */
+const OPEN_SYNC_COOLDOWN_MS = 60_000;
+const OPEN_SYNC_X_COOLDOWN_MS = 10 * MINUTE;
+const OPEN_SYNC_ERROR_COOLDOWN_MS = 2 * MINUTE;
+
+/** Transient errors auto-retry after 45s, then 3m, before falling back to the periodic schedule. */
+const RETRY_DELAYS_MS = [45_000, 3 * MINUTE] as const;
+
+function isSyncRunning(account: Doc<"accounts">, now: number): boolean {
+  return account.status === "syncing" && account.syncStartedAt !== undefined && now - account.syncStartedAt < SYNC_STALE_MS;
+}
 
 /**
  * Marks the account as syncing and starts the sync, unless one is already running.
  * Every sync starts here, so two never run for the same account and race on token refresh.
  */
-async function claimSync(ctx: MutationCtx, account: Doc<"accounts">, backfill: boolean): Promise<boolean> {
+async function claimSync(ctx: MutationCtx, account: Doc<"accounts">, backfill: boolean, dmaRetry?: number): Promise<boolean> {
   const now = Date.now();
-  const running =
-    account.status === "syncing" && account.syncStartedAt !== undefined && now - account.syncStartedAt < SYNC_STALE_MS;
-  if (running) return false;
+  if (isSyncRunning(account, now)) return false;
   await ctx.db.patch("accounts", account._id, { status: "syncing", syncStartedAt: now });
-  await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: account._id, backfill });
+  await ctx.scheduler.runAfter(0, internal.sync.syncAccount, {
+    accountId: account._id,
+    backfill,
+    syncStartedAt: now,
+    ...(dmaRetry !== undefined ? { dmaRetry } : {}),
+  });
   return true;
 }
 
@@ -42,21 +57,35 @@ export const list = query({
       .query("accounts")
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .take(20);
-    return accounts.map((account) => ({
-      _id: account._id,
-      platform: account.platform,
-      source: account.source,
-      handle: account.handle,
-      displayName: account.displayName,
-      status: account.status,
-      syncStartedAt: account.syncStartedAt ?? null,
-      followers: account.followers ?? null,
-      lastSyncedAt: account.lastSyncedAt ?? null,
-      lastError: account.lastError ?? null,
-      limited: account.limited ?? null,
-      /** "page" for LinkedIn company Pages, so a reconnect goes through the Pages sign-in. */
-      kind: account.app === "linkedinPages" ? ("page" as const) : ("profile" as const),
-    }));
+    return accounts.map((account) => {
+      const clean = (value: string) => value.replace(/\s+/g, " ").trim();
+      const publishOnly =
+        account.platform === "linkedin" &&
+        account.platformAccountId.startsWith("urn:li:person:") &&
+        account.dmaConnected !== true &&
+        account.scopes !== undefined &&
+        account.scopes.length > 0 &&
+        !account.scopes.includes("r_member_social") &&
+        !account.scopes.includes("r_dma_portability_self_serve") &&
+        !account.scopes.includes("r_dma_portability_3rd_party");
+      return {
+        _id: account._id,
+        platform: account.platform,
+        source: account.source,
+        handle: clean(account.handle),
+        displayName: clean(account.displayName),
+        status: account.status,
+        syncStartedAt: account.syncStartedAt ?? null,
+        followers: account.followers ?? null,
+        lastSyncedAt: account.lastSyncedAt ?? null,
+        lastError: account.lastError ?? null,
+        limited: account.limited ?? null,
+        publishOnly,
+        dmaConnected: account.dmaConnected === true,
+        /** "page" for LinkedIn company Pages, so a reconnect goes through the Pages sign-in. */
+        kind: account.app === "linkedinPages" ? ("page" as const) : ("profile" as const),
+      };
+    });
   },
 });
 
@@ -67,6 +96,7 @@ export const loadDemo = mutation({
     const owner = await requireOwner(ctx);
     await enforceRateLimit(ctx, "sync", owner);
     const created: Id<"accounts">[] = [];
+    const now = Date.now();
     for (const platform of PLATFORMS) {
       const existing = await ctx.db
         .query("accounts")
@@ -82,10 +112,10 @@ export const loadDemo = mutation({
         handle: profile.handle,
         displayName: "Francesco Oddo",
         status: "syncing",
-        syncStartedAt: Date.now(),
+        syncStartedAt: now,
       });
       created.push(id);
-      await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: id, backfill: true });
+      await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: id, backfill: true, syncStartedAt: now });
     }
     return created.length;
   },
@@ -111,23 +141,81 @@ export const syncNow = mutation({
   args: { accountId: v.optional(v.id("accounts")) },
   handler: async (ctx, args) => {
     const owner = await requireOwner(ctx);
-    await enforceRateLimit(ctx, "sync", owner);
+    const now = Date.now();
     const accounts = await ctx.db
       .query("accounts")
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .take(20);
-    for (const account of accounts) {
-      if (args.accountId !== undefined && account._id !== args.accountId) continue;
+    const targets = accounts.filter((account) => {
+      if (args.accountId !== undefined && account._id !== args.accountId) return false;
       // A dead sign-in can't sync; only an explicit request for that account retries it.
-      if (account.status === "reconnect" && args.accountId === undefined) continue;
-      await claimSync(ctx, account, false);
+      if (account.status === "reconnect" && args.accountId === undefined) return false;
+      return true;
+    });
+    const alreadySyncing = targets.filter((account) => isSyncRunning(account, now)).length;
+    const claimable = targets.filter((account) => !isSyncRunning(account, now));
+    if (claimable.length === 0) return { started: 0, alreadySyncing };
+    await enforceRateLimit(ctx, "sync", owner);
+    let started = 0;
+    for (const account of claimable) {
+      if (await claimSync(ctx, account, false)) started += 1;
     }
+    return { started, alreadySyncing };
   },
 });
 
 /**
- * Runs every 30 minutes and syncs what is due. X is billed per read and a failing
- * account rarely recovers by itself, so both wait three hours between attempts.
+ * Triggered automatically when the app opens, resumes from background, or stays active.
+ * Syncs any connected account older than a short freshness cooldown without spending
+ * rate-limit quota when everything is already fresh or syncing.
+ */
+export const syncOnOpen = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const owner = await requireOwner(ctx);
+    const now = Date.now();
+    const accounts = await ctx.db
+      .query("accounts")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .take(20);
+    let alreadySyncing = 0;
+    const due: Doc<"accounts">[] = [];
+    for (const account of accounts) {
+      if (account.status === "reconnect") continue;
+      if (isSyncRunning(account, now)) {
+        alreadySyncing += 1;
+        continue;
+      }
+      const last = Math.max(account.lastAttemptAt ?? 0, account.lastSyncedAt ?? 0);
+      const cooldown =
+        account.platform === "x" && account.source === "direct"
+          ? OPEN_SYNC_X_COOLDOWN_MS
+          : account.status === "error"
+            ? OPEN_SYNC_ERROR_COOLDOWN_MS
+            : OPEN_SYNC_COOLDOWN_MS;
+      if (now - last >= cooldown) due.push(account);
+    }
+    if (due.length === 0) return { started: 0, alreadySyncing };
+    if (!(await tryRateLimit(ctx, "syncOnOpen", owner))) return { started: 0, alreadySyncing };
+    let started = 0;
+    for (const account of due) {
+      if (await claimSync(ctx, account, false)) started += 1;
+    }
+    return { started, alreadySyncing };
+  },
+});
+
+function errorBackoffMinutes(consecutiveErrors: number | undefined): number {
+  const count = consecutiveErrors ?? 1;
+  if (count <= 1) return 15;
+  if (count === 2) return 45;
+  return 180;
+}
+
+/**
+ * Runs every 15 minutes and syncs what is due. Normal accounts stay within ~15 minutes of live;
+ * X is billed per read so it waits two hours in the background, and failing accounts back off
+ * exponentially (15m -> 45m -> 3h).
  */
 export const syncDue = internalMutation({
   // Walks every user's accounts a page at a time, so no account is skipped however many there are.
@@ -138,11 +226,27 @@ export const syncDue = internalMutation({
     if (!result.isDone) await ctx.scheduler.runAfter(0, internal.accounts.syncDue, { cursor: result.continueCursor });
     for (const account of result.page) {
       if (account.status === "reconnect") continue;
-      const slow = (account.platform === "x" && account.source === "direct") || account.status === "error";
       const last = Math.max(account.lastAttemptAt ?? 0, account.lastSyncedAt ?? 0);
-      if (now - last < (slow ? 180 : 50) * MINUTE) continue;
+      const waitMinutes =
+        account.status === "error"
+          ? errorBackoffMinutes(account.consecutiveErrors)
+          : account.platform === "x" && account.source === "direct"
+            ? 120
+            : 14;
+      if (now - last < waitMinutes * MINUTE) continue;
       await claimSync(ctx, account, false);
     }
+  },
+});
+
+/** Scheduled automatic retry after a transient failure or pending LinkedIn DMA snapshot. */
+export const retryAccount = internalMutation({
+  args: { accountId: v.id("accounts"), allowConnected: v.optional(v.boolean()), dmaRetry: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get("accounts", args.accountId);
+    if (account === null) return;
+    if (account.status !== "error" && !(args.allowConnected && account.status === "connected")) return;
+    await claimSync(ctx, account, false, args.dmaRetry);
   },
 });
 
@@ -197,33 +301,51 @@ export const getInternal = internalQuery({
   handler: async (ctx, args) => {
     const account = await ctx.db.get("accounts", args.accountId);
     if (account === null) return null;
-    const credential = await ctx.db
+    const credentials = await ctx.db
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
-      .first();
-    return { account, sealed: credential === null ? null : { iv: credential.iv, ciphertext: credential.ciphertext } };
+      .take(5);
+    const primary = credentials.find((row) => row.purpose !== "dma") ?? null;
+    const dma = credentials.find((row) => row.purpose === "dma") ?? null;
+    return {
+      account,
+      sealed: primary === null ? null : { iv: primary.iv, ciphertext: primary.ciphertext },
+      dmaSealed: dma === null ? null : { iv: dma.iv, ciphertext: dma.ciphertext },
+    };
   },
 });
 
 export const finishSync = internalMutation({
   args: {
     accountId: v.id("accounts"),
+    syncStartedAt: v.optional(v.number()),
     error: v.optional(v.string()),
     reconnect: v.optional(v.boolean()),
+    retryable: v.optional(v.boolean()),
     followers: v.optional(v.number()),
     limited: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const account = await ctx.db.get("accounts", args.accountId);
     if (account === null) return;
+    // Ignore a stale completion from an abandoned action if the claim was cleared or replaced.
+    if (args.syncStartedAt !== undefined && account.syncStartedAt !== args.syncStartedAt) {
+      return;
+    }
     const now = Date.now();
     if (args.error !== undefined) {
+      const consecutiveErrors = (account.consecutiveErrors ?? 0) + 1;
       await ctx.db.patch("accounts", args.accountId, {
         status: args.reconnect ? "reconnect" : "error",
         lastError: args.error,
         lastAttemptAt: now,
         syncStartedAt: undefined,
+        consecutiveErrors,
       });
+      const retryDelay = !args.reconnect && args.retryable ? RETRY_DELAYS_MS[consecutiveErrors - 1] : undefined;
+      if (retryDelay !== undefined) {
+        await ctx.scheduler.runAfter(retryDelay, internal.accounts.retryAccount, { accountId: args.accountId });
+      }
       return;
     }
     await ctx.db.patch("accounts", args.accountId, {
@@ -232,6 +354,7 @@ export const finishSync = internalMutation({
       lastAttemptAt: now,
       syncStartedAt: undefined,
       lastError: undefined,
+      consecutiveErrors: 0,
       limited: args.limited !== undefined && args.limited.length > 0 ? args.limited : undefined,
       ...(args.followers !== undefined ? { followers: args.followers } : {}),
     });

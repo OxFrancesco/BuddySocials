@@ -1,5 +1,6 @@
 "use node";
 
+import { SocialError } from "@opencoredev/social-sdk";
 import {
   instagramOAuth,
   linkedinOAuth,
@@ -120,14 +121,35 @@ export async function refreshIfNeeded(
 ): Promise<PlatformCredential | null> {
   // Facebook Page tokens taken from a long-lived user token never expire.
   if (platform === "facebook") return null;
+  const now = Date.now();
   const ahead = platform === "instagram" ? 7 * 86_400_000 : 5 * 60_000;
-  if (credential.expiresAt === undefined || credential.expiresAt - Date.now() > ahead) return null;
+  if (credential.expiresAt === undefined || credential.expiresAt - now > ahead) return null;
   const app = appCredentials(platform);
   if (app === null || (!credential.refreshToken && platform !== "instagram")) return null;
-  const next = await refreshOAuthToken(platform, app, {
-    accessToken: credential.accessToken,
-    ...(credential.refreshToken ? { refreshToken: credential.refreshToken } : {}),
-    ...(credential.expiresAt ? { expiresAt: new Date(credential.expiresAt).toISOString() } : {}),
-  });
-  return { ...toCredential(next), refreshToken: next.refreshToken ?? credential.refreshToken };
+  try {
+    const next = await refreshOAuthToken(platform, app, {
+      accessToken: credential.accessToken,
+      ...(credential.refreshToken ? { refreshToken: credential.refreshToken } : {}),
+      ...(credential.expiresAt ? { expiresAt: new Date(credential.expiresAt).toISOString() } : {}),
+    });
+    return { ...toCredential(next), refreshToken: next.refreshToken ?? credential.refreshToken };
+  } catch (error) {
+    // Instagram refuses refresh with HTTP 400 once the token has expired; treat that as reconnect.
+    if (
+      platform === "instagram" &&
+      error instanceof SocialError &&
+      error.upstreamStatus === 400 &&
+      credential.expiresAt <= now
+    ) {
+      throw new SocialError({ code: "reconnect_required", operation: "oauth.instagram.refresh", message: error.message, cause: error });
+    }
+    // If a proactive refresh hits a transient blip while the token still has time left, keep syncing with it.
+    const stillValid = credential.expiresAt - now > 60_000;
+    const isAuthError = error instanceof SocialError && (error.code === "reconnect_required" || error.code === "unauthorized");
+    if (stillValid && !isAuthError) {
+      console.warn(`oauth refresh ${platform} transient failure while token still valid`, error instanceof Error ? error.message : String(error));
+      return null;
+    }
+    throw error;
+  }
 }

@@ -10,6 +10,7 @@ import {
   type SocialErrorCode,
 } from "@opencoredev/social-sdk";
 import type { PlatformCredential } from "./client";
+import { fetchWithRetry } from "./fetch";
 
 /**
  * Facebook Pages, hand-rolled on the Graph API: the Social SDK has no Facebook adapter.
@@ -98,13 +99,28 @@ function socialCode(status: number, error: GraphError | undefined): SocialErrorC
 async function graph(
   url: string,
   operation: string,
-  { token, method = "GET", body }: { token: string; method?: "GET" | "POST"; body?: JsonObject },
+  { token, method = "GET", body, signal }: { token: string; method?: "GET" | "POST"; body?: JsonObject; signal?: AbortSignal },
 ): Promise<JsonObject> {
-  const response = await fetch(url, {
-    method,
-    headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithRetry(
+      url,
+      {
+        method,
+        headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      },
+      { signal },
+    );
+  } catch (error) {
+    const timeout = error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
+    throw new SocialError({
+      code: timeout ? "timeout" : "upstream_failure",
+      operation,
+      message: timeout ? "Facebook did not answer in time." : error instanceof Error ? error.message : "Facebook request failed.",
+      cause: error,
+    });
+  }
   const data = (await response.json().catch(() => ({}))) as JsonObject & { error?: GraphError };
   if (response.ok && data.error === undefined) return data;
   const error = data.error;
@@ -140,7 +156,7 @@ async function tokenRequest(params: Record<string, string>): Promise<{ accessTok
   for (const [key, value] of Object.entries({ ...params, client_id: app.appId, client_secret: app.appSecret })) {
     url.searchParams.set(key, value);
   }
-  const response = await fetch(url);
+  const response = await fetchWithRetry(url);
   const data = (await response.json().catch(() => ({}))) as { access_token?: unknown; expires_in?: unknown; error?: GraphError };
   if (!response.ok || typeof data.access_token !== "string") {
     throw new Error(`Facebook did not issue a token: ${data.error?.message ?? response.status}`);
@@ -229,13 +245,18 @@ function splitRow(row: JsonObject): { record: JsonObject; metrics: MetricValue[]
  * The Page's own posts with their counters, one request per page of up to 100. Insights need
  * read_insights and fail on some post types, so a refused request is read again without them.
  */
-export async function facebookPosts(pageId: string, token: string, limit: number): Promise<{ records: JsonObject[]; metrics: Map<string, MetricValue[]> }> {
+export async function facebookPosts(
+  pageId: string,
+  token: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<{ records: JsonObject[]; metrics: Map<string, MetricValue[]> }> {
   async function read(fields: string) {
     const records: JsonObject[] = [];
     const metrics = new Map<string, MetricValue[]>();
     let next: string | undefined = query(`/${encodeURIComponent(pageId)}/published_posts`, { fields, limit: Math.min(limit, 100) });
     while (next && records.length < limit) {
-      const page: JsonObject = await graph(next, "posts.list", { token });
+      const page: JsonObject = await graph(next, "posts.list", { token, signal });
       for (const row of Array.isArray(page["data"]) ? (page["data"] as JsonObject[]) : []) {
         const { record, metrics: values } = splitRow(row);
         records.push(record);
@@ -248,7 +269,7 @@ export async function facebookPosts(pageId: string, token: string, limit: number
   try {
     return await read(`${POST_FIELDS},${COUNT_FIELDS},${INSIGHT_FIELD}`);
   } catch (error) {
-    if (error instanceof SocialError && error.code === "reconnect_required") throw error;
+    if (error instanceof SocialError && (error.code === "reconnect_required" || error.code === "timeout" || error.code === "rate_limited")) throw error;
     return await read(`${POST_FIELDS},${COUNT_FIELDS}`);
   }
 }

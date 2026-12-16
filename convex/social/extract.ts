@@ -105,10 +105,11 @@ export function extractPost(platform: Platform, row: JsonObject): ExtractedPost 
       const text = str(row["commentary"]);
       return {
         platformPostId: id,
-        kind: "post",
+        kind: str(row["kind"]) ?? "post",
         title: firstLine(text),
         text,
-        permalink: `https://www.linkedin.com/feed/update/${id}/`,
+        permalink: str(row["permalink"]) ?? (id.startsWith("urn:li:") ? `https://www.linkedin.com/feed/update/${id}/` : undefined),
+        thumbnailUrl: str(row["thumbnailUrl"]),
         publishedAt,
       };
     }

@@ -1,6 +1,73 @@
-diff --git a/node_modules/react-native-dither-kit/.bun-tag-6863750248bf477 b/.bun-tag-6863750248bf477
-new file mode 100644
-index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/lib/module/charts.js b/lib/module/charts.js
+index 65bdf763ea0ed1adb9c16271e0b0498024b7dc32..45ba46f6cc780c09108461d0cf4416528b3aa476 100644
+--- a/lib/module/charts.js
++++ b/lib/module/charts.js
+@@ -603,9 +603,9 @@ function ChartTooltip({
+   const animatedStyle = useAnimatedStyle(() => ({
+     opacity: opacity.get(),
+     transform: [{
+-      translateX: Math.max(0, Math.min(chartWidth - TOOLTIP_WIDTH, displayX.get() - TOOLTIP_WIDTH / 2))
++      translateX: Math.max(4, Math.min(Math.max(4, chartWidth - TOOLTIP_WIDTH - 4), displayX.get() - TOOLTIP_WIDTH / 2))
+     }, {
+-      translateY: Math.max(4, Math.min(chartHeight - estimatedHeight - 4, displayY.get() - estimatedHeight - 8))
++      translateY: Math.max(4, Math.min(Math.max(4, chartHeight - estimatedHeight - 4), displayY.get() - estimatedHeight - 8))
+     }]
+   }));
+   if (index === null || items.length === 0) return null;
+@@ -615,6 +615,7 @@ function ChartTooltip({
+       width: TOOLTIP_WIDTH
+     }, options.variant === "frosted-glass" && chromeStyles.tooltipFrosted, animatedStyle],
+     children: [heading.length === 0 ? null : /*#__PURE__*/_jsx(Text, {
++      numberOfLines: 1,
+       style: chromeStyles.tooltipHeading,
+       children: heading
+     }), items.map(item => /*#__PURE__*/_jsxs(View, {
+@@ -624,9 +625,11 @@ function ChartTooltip({
+           backgroundColor: rgbHex(fillOf(item.color))
+         }]
+       }), /*#__PURE__*/_jsx(Text, {
++        numberOfLines: 1,
+         style: chromeStyles.tooltipLabel,
+         children: item.label
+       }), /*#__PURE__*/_jsx(Text, {
++        numberOfLines: 1,
+         style: chromeStyles.tooltipValue,
+         children: options.valueFormatter?.(item.value, item.name) ?? item.value.toLocaleString()
+       })]
+@@ -708,12 +711,15 @@ function barCellGeometry({
+     const band = layout.bands[spec.dataKey];
+     if (band === undefined) return;
+     band.forEach(([lower, upper], itemIndex) => {
++      if (upper === lower) return;
+       const category = categoryBand(itemIndex, dataLength, plot.width);
+       const grouped = stackType === "default";
+       const cellWidth = grouped ? category.width / Math.max(1, barSeries.length) : category.width;
+       const x = plot.x + category.x + (grouped ? barIndex * cellWidth : 0);
+       const upperY = plot.y + valueToY(upper, layout.min, layout.max, plot.height);
+       const lowerY = plot.y + valueToY(lower, layout.min, layout.max, plot.height);
++      const height = Math.abs(lowerY - upperY);
++      if (height < 0.5) return;
+       cells.push({
+         key: `${spec.dataKey}-bar-${itemIndex}`,
+         spec,
+@@ -721,7 +727,7 @@ function barCellGeometry({
+           x,
+           y: Math.min(upperY, lowerY),
+           width: Math.max(1, cellWidth - 2),
+-          height: Math.abs(lowerY - upperY)
++          height
+         },
+         baseline: lowerY,
+         itemIndex,
+@@ -2061,7 +2067,7 @@ const styles = StyleSheet.create({
+   legendSwatch: {
+     width: 7,
+     height: 7,
+-    borderRadius: 2
++    borderRadius: 0
+   },
+   dimmed: {
+     opacity: 0.35
 diff --git a/lib/module/math.js b/lib/module/math.js
 index 838ac7d343a2d4f7977de3219fe406109eb65619..f454c2670406e60ffa19b443eeabb506168f25ed 100644
 --- a/lib/module/math.js
@@ -24,6 +91,44 @@ index 838ac7d343a2d4f7977de3219fe406109eb65619..f454c2670406e60ffa19b443eeabb506
      seed
    };
  }
+diff --git a/lib/module/shaders.js b/lib/module/shaders.js
+index 5dcb966579c387ca26792cb5ae00347fcd32d7f0..17f42007eee0a09ace95d967022d5754c051cb14 100644
+--- a/lib/module/shaders.js
++++ b/lib/module/shaders.js
+@@ -263,7 +263,7 @@ export function BloomLayer({
+ }
+ 
+ /** Create one reduced-motion-aware entrance progress value on the UI thread. */
+-export function useEntranceProgress(animate, duration, replayToken, revision) {
++export function useEntranceProgress(animate, duration, replayToken, _revision) {
+   const reduceMotion = useReducedMotion();
+   const progress = useSharedValue(animate && !reduceMotion ? 0 : 1);
+   useEffect(() => {
+@@ -278,7 +278,7 @@ export function useEntranceProgress(animate, duration, replayToken, revision) {
+       easing: Easing.inOut(Easing.cubic)
+     }));
+     return () => cancelAnimation(progress);
+-  }, [animate, duration, progress, reduceMotion, replayToken, revision]);
++  }, [animate, duration, progress, reduceMotion, replayToken]);
+   return progress;
+ }
+ function ShapePass({
+diff --git a/lib/module/theme.js b/lib/module/theme.js
+index 09d572c9b2d2800d63da68749feb74b3ef37f508..4a878108881a3d9cdeb21c78e30d7e510f6c7a0d 100644
+--- a/lib/module/theme.js
++++ b/lib/module/theme.js
+@@ -73,9 +73,9 @@ export function createChartChromeStyles(theme) {
+       left: 0,
+       paddingHorizontal: 10,
+       paddingVertical: 8,
+-      borderWidth: 1,
++      borderWidth: 2,
+       borderColor: theme.popoverBorder,
+-      borderRadius: 8,
++      borderRadius: 0,
+       backgroundColor: theme.popover,
+       gap: 5
+     },
 diff --git a/lib/typescript/src/math.d.ts b/lib/typescript/src/math.d.ts
 index 9d242bab7d12af3d96dd9a963a1a9e2753832e24..1e9dcaca74cca81cbea8b9b150f101027c6e7ecc 100644
 --- a/lib/typescript/src/math.d.ts
@@ -58,6 +163,103 @@ index fbc447431dd19df50cad4ead04f788c52d822cb4..2c63e2a5ffbbc3e7cc48c564e226ab28
      readonly mirror?: AvatarMirror;
      readonly size?: number;
      readonly bloom?: PixelBloom;
+diff --git a/lib/typescript/src/shaders.d.ts b/lib/typescript/src/shaders.d.ts
+index 9025178fd7b91a15c2d9c7e5a2dc47d0f45826d5..90ec763a60d277a1c6137dd29c2f0bf2ee26080e 100644
+--- a/lib/typescript/src/shaders.d.ts
++++ b/lib/typescript/src/shaders.d.ts
+@@ -88,7 +88,7 @@ export declare function BloomLayer({ bloom, children, }: {
+     readonly children: ReactNode;
+ }): import("react").JSX.Element | null;
+ /** Create one reduced-motion-aware entrance progress value on the UI thread. */
+-export declare function useEntranceProgress(animate: boolean, duration: number, replayToken: number, revision: unknown): import("react-native-reanimated").SharedValue<number>;
++export declare function useEntranceProgress(animate: boolean, duration: number, replayToken: number, revision?: unknown): import("react-native-reanimated").SharedValue<number>;
+ /** Render one shape in a GPU dither pass, plus an optional blurred additive copy. */
+ export declare function DitherShape({ path, x, y, width, height, color, variant, progress, intensity, activeIndex, itemIndex, dimInactive, dim, sparse, cell, revealMode, densityMode, band, origin, gridOrigin, radius, innerRadius, densityBand, densityFloor, densityBias, transparentOff, polygon, baseline, revealLeft, revealRight, revealDelay, bloom, }: DitherShapeProps): import("react").JSX.Element;
+ export {};
+diff --git a/src/charts.tsx b/src/charts.tsx
+index b37ec7659288d45fea60cfc9aa0f9d24b261a4be..7f9eec821428da7b8130dd10efb3164ac905642f 100644
+--- a/src/charts.tsx
++++ b/src/charts.tsx
+@@ -1127,9 +1127,9 @@ function ChartTooltip({
+     transform: [
+       {
+         translateX: Math.max(
+-          0,
++          4,
+           Math.min(
+-            chartWidth - TOOLTIP_WIDTH,
++            Math.max(4, chartWidth - TOOLTIP_WIDTH - 4),
+             displayX.get() - TOOLTIP_WIDTH / 2,
+           ),
+         ),
+@@ -1138,7 +1138,7 @@ function ChartTooltip({
+         translateY: Math.max(
+           4,
+           Math.min(
+-            chartHeight - estimatedHeight - 4,
++            Math.max(4, chartHeight - estimatedHeight - 4),
+             displayY.get() - estimatedHeight - 8,
+           ),
+         ),
+@@ -1157,7 +1157,9 @@ function ChartTooltip({
+       ]}
+     >
+       {heading.length === 0 ? null : (
+-        <Text style={chromeStyles.tooltipHeading}>{heading}</Text>
++        <Text numberOfLines={1} style={chromeStyles.tooltipHeading}>
++          {heading}
++        </Text>
+       )}
+       {items.map((item) => (
+         <View
+@@ -1170,8 +1172,10 @@ function ChartTooltip({
+               { backgroundColor: rgbHex(fillOf(item.color)) },
+             ]}
+           />
+-          <Text style={chromeStyles.tooltipLabel}>{item.label}</Text>
+-          <Text style={chromeStyles.tooltipValue}>
++          <Text numberOfLines={1} style={chromeStyles.tooltipLabel}>
++            {item.label}
++          </Text>
++          <Text numberOfLines={1} style={chromeStyles.tooltipValue}>
+             {options.valueFormatter?.(item.value, item.name) ??
+               item.value.toLocaleString()}
+           </Text>
+@@ -1279,6 +1283,7 @@ function barCellGeometry({
+     const band = layout.bands[spec.dataKey];
+     if (band === undefined) return;
+     band.forEach(([lower, upper], itemIndex) => {
++      if (upper === lower) return;
+       const category = categoryBand(itemIndex, dataLength, plot.width);
+       const grouped = stackType === "default";
+       const cellWidth = grouped
+@@ -1289,6 +1294,8 @@ function barCellGeometry({
+         plot.y + valueToY(upper, layout.min, layout.max, plot.height);
+       const lowerY =
+         plot.y + valueToY(lower, layout.min, layout.max, plot.height);
++      const height = Math.abs(lowerY - upperY);
++      if (height < 0.5) return;
+       cells.push({
+         key: `${spec.dataKey}-bar-${itemIndex}`,
+         spec,
+@@ -1296,7 +1303,7 @@ function barCellGeometry({
+           x,
+           y: Math.min(upperY, lowerY),
+           width: Math.max(1, cellWidth - 2),
+-          height: Math.abs(lowerY - upperY),
++          height,
+         },
+         baseline: lowerY,
+         itemIndex,
+@@ -3055,7 +3062,7 @@ const styles = StyleSheet.create({
+   legendSwatch: {
+     width: 7,
+     height: 7,
+-    borderRadius: 2,
++    borderRadius: 0,
+   },
+   dimmed: {
+     opacity: 0.35,
 diff --git a/src/math.ts b/src/math.ts
 index b334fb8416c9026733c67ff53fa51e73b5134a50..ef34572272a903679dda042e215a4c53c78ff20f 100644
 --- a/src/math.ts
@@ -114,3 +316,41 @@ index c890dfc8d53b793e14753d6dc0902cea86ede2fa..7f8e83be3eae7ef91680d24b3971263d
    readonly mirror?: AvatarMirror;
    readonly size?: number;
    readonly bloom?: PixelBloom;
+diff --git a/src/shaders.tsx b/src/shaders.tsx
+index 3c241713df006d239cb8d5528e89435c7edff539..07a947b10678c5e0ae42f9363d942faad168e8d4 100644
+--- a/src/shaders.tsx
++++ b/src/shaders.tsx
+@@ -389,7 +389,7 @@ export function useEntranceProgress(
+   animate: boolean,
+   duration: number,
+   replayToken: number,
+-  revision: unknown,
++  _revision?: unknown,
+ ) {
+   const reduceMotion = useReducedMotion();
+   const progress = useSharedValue(animate && !reduceMotion ? 0 : 1);
+@@ -404,7 +404,7 @@ export function useEntranceProgress(
+       withTiming(1, { duration, easing: Easing.inOut(Easing.cubic) }),
+     );
+     return () => cancelAnimation(progress);
+-  }, [animate, duration, progress, reduceMotion, replayToken, revision]);
++  }, [animate, duration, progress, reduceMotion, replayToken]);
+   return progress;
+ }
+ 
+diff --git a/src/theme.tsx b/src/theme.tsx
+index 235a2233adfe1915a4003c499bcaaec5bcbc54d3..ed4730c56501d4a17787b2984809dc987ecd8e8a 100644
+--- a/src/theme.tsx
++++ b/src/theme.tsx
+@@ -93,9 +93,9 @@ export function createChartChromeStyles(theme: ChartTheme) {
+       left: 0,
+       paddingHorizontal: 10,
+       paddingVertical: 8,
+-      borderWidth: 1,
++      borderWidth: 2,
+       borderColor: theme.popoverBorder,
+-      borderRadius: 8,
++      borderRadius: 0,
+       backgroundColor: theme.popover,
+       gap: 5,
+     },

@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 import Animated, { type AnimatedRef } from "react-native-reanimated";
 import Sortable from "react-native-sortables";
@@ -34,6 +34,7 @@ function TileButton({ label, onTap, testID, accessibilityLabel }: { label: strin
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      hitSlop={8}
       style={{ minWidth: 32, height: 32, paddingHorizontal: 8, alignItems: "center", justifyContent: "center", backgroundColor: color.fg }}
     >
       <Label size={10} tone="bg">
@@ -43,7 +44,7 @@ function TileButton({ label, onTap, testID, accessibilityLabel }: { label: strin
   );
 }
 
-export function WidgetGrid({
+export const WidgetGrid = memo(function WidgetGrid({
   widgets,
   editing,
   scrollRef,
@@ -110,4 +111,4 @@ export function WidgetGrid({
       })}
     </Sortable.Flex>
   );
-}
+});

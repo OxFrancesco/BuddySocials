@@ -37,14 +37,14 @@ function TabBar({ state, navigateToTab }: BottomTabBarProps) {
               void Haptics.selectionAsync();
               navigateToTab(route.key);
             }}
-            style={{ flex: 1, height: 56, alignItems: "center", justifyContent: "center", backgroundColor: active ? color.coral : color.bg }}
+            style={{ flex: 1, height: 56, paddingHorizontal: 2, alignItems: "center", justifyContent: "center", backgroundColor: active ? color.coral : color.bg }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Label size={11} tone={active ? "bg" : "fg"}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, maxWidth: "100%" }}>
+              <Label size={11} tone={active ? "bg" : "fg"} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flexShrink: 1 }}>
                 {LABELS[route.name]}
               </Label>
               {count ? (
-                <Label size={10} tone={active ? "bg" : "coral"}>
+                <Label size={10} tone={active ? "bg" : "coral"} numberOfLines={1} style={{ flexShrink: 0 }}>
                   {count}
                 </Label>
               ) : null}

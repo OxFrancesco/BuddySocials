@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { Area, AreaChart, Bar, BarChart, Sparkline, Tooltip } from "react-native-dither-kit";
 import { compact, grouped, percentChange, shortDay, signedPercent } from "@shared/format";
@@ -9,9 +9,24 @@ import { PlatformLogo } from "@/ui/platform-logo";
 import { Figure, Label } from "@/ui/text";
 import { color } from "@/theme";
 import { useMetric, useOverview } from "./data";
-import { Empty, Loading, Measured, TILE_PAD } from "./frame";
+import { Empty, Loading, TILE_PAD } from "./frame";
 
 export type WidgetBodyProps = { config: WidgetConfig; width: number; height: number; cols: number; rows: number };
+
+const CHART_FILL = { flex: 1, minHeight: 0 } as const;
+const SPARKLINE_FILL = { flex: 1, minHeight: 0, height: undefined } as const;
+const AREA_MARGINS = { top: 6, right: 0, bottom: 0, left: 0 } as const;
+const MIX_BAR_MARGINS = { top: 4, right: 0, bottom: 0, left: 0 } as const;
+const SPLIT_BAR_MARGINS = { top: 4, right: 8, bottom: 0, left: 8 } as const;
+const formatGrouped = (value: number) => grouped(value);
+
+/** Mirrors react-native-dither-kit's categoryX so bar logos sit dead-center under each bar pair. */
+function barCenterX(index: number, length: number, plotWidth: number): number {
+  const innerPadding = 0.28;
+  const outerPadding = 0.18;
+  const step = plotWidth / Math.max(1, length + outerPadding * 2 - innerPadding);
+  return step * (outerPadding + index + (1 - innerPadding) / 2);
+}
 
 /** The tile title. A single platform shows as its logo in the frame, so the name isn't repeated here. */
 export function titleFor(config: WidgetConfig, kind: string, withMetric = true): string {
@@ -59,7 +74,7 @@ export function MetricBody({ config, width, height, cols }: WidgetBodyProps) {
           <Change value={data.change} />
         </View>
         <Bleed>
-          <Sparkline data={data.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={{ flex: 1, minHeight: 0 }} />
+          <Sparkline data={data.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={SPARKLINE_FILL} />
         </Bleed>
       </View>
     );
@@ -74,7 +89,7 @@ export function MetricBody({ config, width, height, cols }: WidgetBodyProps) {
       </View>
       <Bleed sides="right">
         <View style={{ flex: 1, paddingTop: height * 0.15 }}>
-          <Sparkline data={data.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={{ flex: 1, minHeight: 0 }} />
+          <Sparkline data={data.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={SPARKLINE_FILL} />
         </View>
       </Bleed>
     </View>
@@ -83,9 +98,16 @@ export function MetricBody({ config, width, height, cols }: WidgetBodyProps) {
 
 export function TrendBody({ config, rows }: WidgetBodyProps) {
   const data = useMetric(config.metric, config.range, config.platform);
+  const rowsData = useMemo(
+    () => (data ? data.days.map((day, index) => ({ label: shortDay(day), value: data.series[index] ?? 0 })) : []),
+    [data],
+  );
+  const chartConfig = useMemo(
+    () => ({ value: { label: METRIC_LABEL[config.metric], color: accentFor(config.platform, color.coral) } }),
+    [config.metric, config.platform],
+  );
   if (data === undefined) return <Loading />;
   if (data === null || !data.hasData) return <Empty />;
-  const rowsData = data.days.map((day, index) => ({ day, value: data.series[index] ?? 0 }));
   return (
     <View style={{ flex: 1, gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
@@ -93,20 +115,10 @@ export function TrendBody({ config, rows }: WidgetBodyProps) {
         <Change value={data.change} />
       </View>
       <Bleed>
-        <Measured>
-          {({ height }) => (
-            <AreaChart
-              data={rowsData}
-              config={{ value: { label: METRIC_LABEL[config.metric], color: accentFor(config.platform, color.coral) } }}
-              style={{ height, minHeight: 0 }}
-              margins={{ top: 6, right: 0, bottom: 0, left: 0 }}
-              animate
-            >
-              <Area dataKey="value" variant="gradient" />
-              <Tooltip labelKey="day" valueFormatter={(value) => grouped(value)} />
-            </AreaChart>
-          )}
-        </Measured>
+        <AreaChart data={rowsData} config={chartConfig} style={CHART_FILL} margins={AREA_MARGINS} animate>
+          <Area dataKey="value" variant="gradient" />
+          <Tooltip labelKey="label" valueFormatter={formatGrouped} />
+        </AreaChart>
       </Bleed>
     </View>
   );
@@ -114,12 +126,32 @@ export function TrendBody({ config, rows }: WidgetBodyProps) {
 
 export function SplitBody({ config, rows }: WidgetBodyProps) {
   const data = useMetric(config.metric, config.range, "all");
+  const [stripWidth, setStripWidth] = useState(0);
+  const bars = useMemo(
+    () =>
+      data
+        ? data.byPlatform
+            .filter((entry) => entry.total > 0 || entry.previous > 0)
+            .sort((a, b) => b.total - a.total)
+            .map((entry) => ({
+              platform: entry.platform,
+              label: PLATFORM_LABEL[entry.platform],
+              current: entry.total,
+              previous: entry.previous,
+            }))
+        : [],
+    [data],
+  );
+  const chartConfig = useMemo(
+    () => ({
+      current: { label: `Last ${config.range}d`, color: color.coral },
+      previous: { label: "Previous", color: "#FFFFFF" as const },
+    }),
+    [config.range],
+  );
   if (data === undefined) return <Loading />;
   if (data === null || !data.hasData) return <Empty />;
-  const bars = data.byPlatform
-    .filter((entry) => entry.total > 0 || entry.previous > 0)
-    .sort((a, b) => b.total - a.total)
-    .map((entry) => ({ platform: entry.platform, label: PLATFORM_LABEL[entry.platform], current: entry.total, previous: entry.previous }));
+  const plotWidth = Math.max(0, stripWidth - SPLIT_BAR_MARGINS.left - SPLIT_BAR_MARGINS.right);
   return (
     <View style={{ flex: 1, gap: 8 }}>
       {rows === 1 ? null : (
@@ -129,31 +161,35 @@ export function SplitBody({ config, rows }: WidgetBodyProps) {
         </View>
       )}
       <Bleed>
-        <Measured>
-          {({ height }) => (
-            <BarChart
-              data={bars}
-              config={{
-                current: { label: `Last ${config.range}d`, color: color.coral },
-                previous: { label: "Previous", color: "#FFFFFF" },
-              }}
-              style={{ height, minHeight: 0 }}
-              margins={{ top: 4, right: 8, bottom: 0, left: 8 }}
-              animate
-            >
-              <Bar dataKey="current" variant="gradient" />
-              <Bar dataKey="previous" variant="dotted" />
-              <Tooltip labelKey="label" valueFormatter={(value) => grouped(value)} />
-            </BarChart>
-          )}
-        </Measured>
-        {/* Logos under each pair of bars, in place of a text axis. */}
-        <View style={{ flexDirection: "row", paddingHorizontal: 8, paddingTop: 6, paddingBottom: 10 }}>
-          {bars.map((bar) => (
-            <View key={bar.platform} style={{ flex: 1, alignItems: "center" }}>
-              <PlatformLogo platform={bar.platform} size={12} />
-            </View>
-          ))}
+        <BarChart data={bars} config={chartConfig} style={CHART_FILL} margins={SPLIT_BAR_MARGINS} animate>
+          <Bar dataKey="current" variant="gradient" />
+          <Bar dataKey="previous" variant="dotted" />
+          <Tooltip labelKey="label" valueFormatter={formatGrouped} />
+        </BarChart>
+        {/* Logos under each pair of bars, matched to BarChart's exact category geometry. */}
+        <View
+          style={{ height: 24, position: "relative" }}
+          onLayout={(event) => {
+            const next = event.nativeEvent.layout.width;
+            if (Math.abs(next - stripWidth) > 1) setStripWidth(next);
+          }}
+        >
+          {plotWidth > 0
+            ? bars.map((bar, index) => (
+                <View
+                  key={bar.platform}
+                  style={{
+                    position: "absolute",
+                    top: 4,
+                    left: SPLIT_BAR_MARGINS.left + barCenterX(index, bars.length, plotWidth) - 6,
+                    width: 12,
+                    alignItems: "center",
+                  }}
+                >
+                  <PlatformLogo platform={bar.platform} size={12} />
+                </View>
+              ))
+            : null}
         </View>
       </Bleed>
     </View>
@@ -176,16 +212,18 @@ export function PlatformBody({ config, height, cols }: WidgetBodyProps) {
   const platform = config.platform as Platform;
   if (overview === null || views === null || !overview.platforms.includes(platform)) return <Empty text="Not connected" />;
   const followers = overview.followersTotal[platform];
+  const hasFollowers = followers !== undefined && followers > 0;
+  const showViews = views.total > 0 && (cols > 1 || !hasFollowers);
   return (
     <View style={{ flex: 1, gap: 8 }}>
       <View style={{ flexDirection: "row", gap: 16 }}>
-        {followers !== undefined && followers > 0 ? (
+        {hasFollowers ? (
           <View style={{ gap: 2 }}>
             <Figure size={Math.min(30, height * 0.18)}>{compact(followers)}</Figure>
             <Label size={10}>Followers</Label>
           </View>
         ) : null}
-        {cols > 1 && views.total > 0 ? (
+        {showViews ? (
           <View style={{ gap: 2 }}>
             <Figure size={Math.min(30, height * 0.18)}>{compact(views.total)}</Figure>
             <Label size={10}>Views</Label>
@@ -194,7 +232,7 @@ export function PlatformBody({ config, height, cols }: WidgetBodyProps) {
       </View>
       {views.hasData ? (
         <Bleed>
-          <Sparkline data={views.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={{ flex: 1, minHeight: 0 }} />
+          <Sparkline data={views.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={SPARKLINE_FILL} />
         </Bleed>
       ) : null}
     </View>
@@ -206,6 +244,7 @@ type MixEntry = { platform: Platform; total: number; change: number | undefined;
 /** Each connected platform as its own coloured series: overlapping lines, stacked days, side-by-side weeks, or one bar each. */
 export function MixBody({ config, rows, cols }: WidgetBodyProps) {
   const overview = useOverview(config.range);
+  const chart = config.chart ?? "lines";
   const entries = useMemo<MixEntry[] | null | undefined>(() => {
     if (!overview) return overview;
     return overview.platforms
@@ -222,23 +261,27 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
       .sort((a, b) => b.total - a.total);
   }, [overview, config.metric]);
 
-  if (entries === undefined || overview === undefined) return <Loading />;
-  if (entries === null || overview === null || entries.length === 0) return <Empty />;
-
-  const chart = config.chart ?? "lines";
-  const chartConfig = Object.fromEntries(
-    entries.map((entry) => [entry.platform, { label: PLATFORM_LABEL[entry.platform], color: PLATFORM_COLOR[entry.platform] }]),
+  const chartConfig = useMemo(
+    () =>
+      entries
+        ? Object.fromEntries(
+            entries.map((entry) => [entry.platform, { label: PLATFORM_LABEL[entry.platform], color: PLATFORM_COLOR[entry.platform] }]),
+          )
+        : {},
+    [entries],
   );
-  let data: Record<string, number | string>[];
-  if (chart === "bars") {
-    data = entries.map((entry) => ({
-      label: PLATFORM_LABEL[entry.platform],
-      ...Object.fromEntries(entries.map((other) => [other.platform, other.platform === entry.platform ? entry.total : 0])),
-    }));
-  } else {
+
+  const data = useMemo<Record<string, number | string>[]>(() => {
+    if (!entries || !overview || entries.length === 0) return [];
+    if (chart === "bars") {
+      return entries.map((entry) => ({
+        label: PLATFORM_LABEL[entry.platform],
+        ...Object.fromEntries(entries.map((other) => [other.platform, other.platform === entry.platform ? entry.total : 0])),
+      }));
+    }
     const bucket = chart === "weeks" && overview.days.length > 7 ? 7 : 1;
     const count = Math.ceil(overview.days.length / bucket);
-    data = Array.from({ length: count }, (_, index) => {
+    return Array.from({ length: count }, (_, index) => {
       // Buckets end on today, so a partial bucket sits at the start.
       const end = overview.days.length - (count - 1 - index) * bucket;
       const start = Math.max(0, end - bucket);
@@ -247,7 +290,11 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
         ...Object.fromEntries(entries.map((entry) => [entry.platform, entry.days.slice(start, end).reduce((a, b) => a + b, 0)])),
       };
     });
-  }
+  }, [entries, overview, chart]);
+
+  if (entries === undefined || overview === undefined) return <Loading />;
+  if (entries === null || overview === null || entries.length === 0) return <Empty />;
+
   const showChange = chart === "bars" && (rows > 1 || cols >= 4);
 
   return (
@@ -269,33 +316,29 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
         ))}
       </View>
       <Bleed>
-        <Measured>
-          {({ height }) =>
-            chart === "lines" ? (
-              <AreaChart data={data} config={chartConfig} style={{ height, minHeight: 0 }} margins={{ top: 6, right: 0, bottom: 0, left: 0 }} animate>
-                {/* Biggest platform first so the smaller areas draw over it. */}
-                {entries.map((entry) => (
-                  <Area key={entry.platform} dataKey={entry.platform} variant="gradient" />
-                ))}
-                <Tooltip labelKey="label" valueFormatter={(value) => grouped(value)} />
-              </AreaChart>
-            ) : (
-              <BarChart
-                data={data}
-                config={chartConfig}
-                stackType={chart === "weeks" ? "default" : "stacked"}
-                style={{ height, minHeight: 0 }}
-                margins={{ top: 4, right: 0, bottom: 0, left: 0 }}
-                animate
-              >
-                {entries.map((entry) => (
-                  <Bar key={entry.platform} dataKey={entry.platform} variant="gradient" />
-                ))}
-                <Tooltip labelKey="label" valueFormatter={(value) => grouped(value)} />
-              </BarChart>
-            )
-          }
-        </Measured>
+        {chart === "lines" ? (
+          <AreaChart data={data} config={chartConfig} style={CHART_FILL} margins={AREA_MARGINS} animate>
+            {/* Biggest platform first so the smaller areas draw over it. */}
+            {entries.map((entry) => (
+              <Area key={entry.platform} dataKey={entry.platform} variant="gradient" />
+            ))}
+            <Tooltip labelKey="label" valueFormatter={formatGrouped} />
+          </AreaChart>
+        ) : (
+          <BarChart
+            data={data}
+            config={chartConfig}
+            stackType={chart === "weeks" ? "default" : "stacked"}
+            style={CHART_FILL}
+            margins={MIX_BAR_MARGINS}
+            animate
+          >
+            {entries.map((entry) => (
+              <Bar key={entry.platform} dataKey={entry.platform} variant="gradient" />
+            ))}
+            <Tooltip labelKey="label" valueFormatter={formatGrouped} />
+          </BarChart>
+        )}
       </Bleed>
     </View>
   );

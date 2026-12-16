@@ -1,27 +1,44 @@
-import { useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FunctionReference } from "convex/server";
-import { useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { AppState } from "react-native";
 import { api } from "../../convex/_generated/api";
 import { useNow } from "./hooks";
 
 /** Longer than any real sync. Past this the claim is treated as dead, like the server does. */
-const SYNC_VISIBLE_MS = 2 * 60_000;
+export const SYNC_VISIBLE_MS = 2 * 60_000;
+
+/** Foreground polling cadence while the app stays open. */
+const FOREGROUND_SYNC_MS = 3 * 60_000;
+
+/** Short guard so rapid AppState flickers (OAuth sheet, notification shade) don't double-fire. */
+const OPEN_TRIGGER_GUARD_MS = 5_000;
+
+export function isAccountSyncing(account: { status: string; syncStartedAt: number | null }, now: number): boolean {
+  return account.status === "syncing" && account.syncStartedAt !== null && now - account.syncStartedAt < SYNC_VISIBLE_MS;
+}
+
+export function syncErrorText(cause: unknown, fallback = "Sync didn't start. Try again."): string {
+  if (!(cause instanceof Error)) return fallback;
+  const line = cause.message
+    .split("\n")[0]!
+    .replace(/^\[CONVEX[^\]]*\]\s*/, "")
+    .replace(/^.*Uncaught Error:\s*/, "")
+    .trim();
+  return line || fallback;
+}
 
 /** True while any account is being synced. */
 export function useSyncing(): boolean {
   const accounts = useQuery(api.accounts.list, {});
   const now = useNow();
-  return (
-    accounts?.some(
-      (account) => account.status === "syncing" && account.syncStartedAt !== null && now - account.syncStartedAt < SYNC_VISIBLE_MS,
-    ) ?? false
-  );
+  return accounts?.some((account) => isAccountSyncing(account, now)) ?? false;
 }
 
 /**
  * `useQuery` for dashboard numbers. A sync writes each account in several steps, and every
  * step would redraw every chart. This keeps the last result on screen until the sync ends,
- * so the dashboard changes once.
+ * and preserves object identity when the numbers did not change.
  */
 export function useSyncedQuery<Query extends FunctionReference<"query">>(
   query: Query,
@@ -30,9 +47,74 @@ export function useSyncedQuery<Query extends FunctionReference<"query">>(
   const value = useQuery(query, args) as Query["_returnType"] | undefined;
   const syncing = useSyncing();
   const key = JSON.stringify(args);
-  const held = useRef<{ key: string; value: Query["_returnType"] | undefined } | null>(null);
-  if (!syncing || held.current === null || held.current.key !== key || held.current.value === undefined || value === undefined) {
-    held.current = { key, value };
+  const held = useRef<{ key: string; json: string | undefined; value: Query["_returnType"] | undefined } | null>(null);
+  if (held.current === null || held.current.key !== key) {
+    held.current = { key, json: value === undefined ? undefined : JSON.stringify(value), value };
+  } else if (!syncing || held.current.value === undefined || value === undefined) {
+    const nextJson = value === undefined ? undefined : JSON.stringify(value);
+    if (nextJson !== held.current.json) {
+      held.current = { key, json: nextJson, value };
+    }
   }
   return held.current.value;
+}
+
+/**
+ * Triggers a sync the moment the app opens or returns to the foreground, and
+ * keeps accounts fresh on a light cadence while the app stays open.
+ */
+export function AutoSync() {
+  const { isAuthenticated } = useConvexAuth();
+  const syncOnOpen = useMutation(api.accounts.syncOnOpen);
+  const lastTriggeredAt = useRef(0);
+  const inFlight = useRef(false);
+
+  const trigger = useCallback(() => {
+    if (!isAuthenticated || inFlight.current) return;
+    const now = Date.now();
+    if (now - lastTriggeredAt.current < OPEN_TRIGGER_GUARD_MS) return;
+    lastTriggeredAt.current = now;
+    inFlight.current = true;
+    void syncOnOpen({})
+      .catch(() => {
+        // Silent in background; manual pull-to-refresh surfaces errors directly.
+      })
+      .finally(() => {
+        inFlight.current = false;
+      });
+  }, [isAuthenticated, syncOnOpen]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    trigger();
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startTimer = () => {
+      if (timer !== null) return;
+      timer = setInterval(trigger, FOREGROUND_SYNC_MS);
+    };
+    const stopTimer = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+
+    if (AppState.currentState === "active") startTimer();
+
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        trigger();
+        startTimer();
+      } else {
+        stopTimer();
+      }
+    });
+
+    return () => {
+      stopTimer();
+      subscription.remove();
+    };
+  }, [isAuthenticated, trigger]);
+
+  return null;
 }

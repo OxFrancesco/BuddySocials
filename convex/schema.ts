@@ -29,12 +29,16 @@ export default defineSchema({
     /** When the last sync ended, whether it worked or not. The hourly job spaces retries from this. */
     lastAttemptAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
+    /** Consecutive failed sync attempts since the last success, used for retry backoff. */
+    consecutiveErrors: v.optional(v.number()),
     /** Parts of the account the platform doesn't share with this app, e.g. LinkedIn posts before approval. */
     limited: v.optional(v.array(v.string())),
     /** What the account allowed at sign-in. Missing on accounts connected before posting existed. */
     scopes: v.optional(v.array(v.string())),
     /** Set on LinkedIn company Pages, whose tokens come from the separate Pages developer app. */
     app: v.optional(v.literal("linkedinPages")),
+    /** True when LinkedIn EU DMA post-reading OAuth is linked to this personal profile. */
+    dmaConnected: v.optional(v.boolean()),
   })
     .index("by_owner", ["owner"])
     .index("by_owner_and_platform", ["owner", "platform"]),
@@ -42,6 +46,8 @@ export default defineSchema({
   /** Encrypted platform tokens for direct accounts. Never returned to clients. */
   credentials: defineTable({
     accountId: v.id("accounts"),
+    /** "primary" (default when omitted) is the main platform token; "dma" holds LinkedIn EU DMA read access. */
+    purpose: v.optional(v.union(v.literal("primary"), v.literal("dma"))),
     keyId: v.string(),
     iv: v.string(),
     ciphertext: v.string(),
@@ -237,8 +243,10 @@ export default defineSchema({
     client: v.optional(v.literal("desktop")),
     /** The signed-in user's masked email, shown on the confirm page so nobody links an account into someone else's dashboard. */
     ownerLabel: v.optional(v.string()),
-    /** Set when connecting LinkedIn company Pages instead of the member profile. */
-    app: v.optional(v.literal("linkedinPages")),
+    /** Set when connecting LinkedIn company Pages or LinkedIn DMA post access instead of the primary profile flow. */
+    app: v.optional(v.union(v.literal("linkedinPages"), v.literal("linkedinDma"))),
+    /** Target account when attaching LinkedIn DMA post access to an existing personal profile. */
+    accountId: v.optional(v.id("accounts")),
     createdAt: v.number(),
   }).index("by_state", ["state"]),
 

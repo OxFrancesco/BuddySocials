@@ -1,6 +1,8 @@
 "use node";
 
+import { SocialError } from "@opencoredev/social-sdk";
 import type { PlatformCredential } from "./client";
+import { fetchWithRetry } from "./fetch";
 import { LINKEDIN_API_VERSION } from "./oauth";
 
 /**
@@ -45,14 +47,23 @@ export function authorizationUrl(state: string, redirectUri: string): string {
 
 async function tokenRequest(body: Record<string, string>): Promise<PlatformCredential> {
   const app = requireApp();
-  const response = await fetch("https://www.linkedin.com/oauth/v2/accessToken", {
+  const response = await fetchWithRetry("https://www.linkedin.com/oauth/v2/accessToken", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ ...body, client_id: app.clientId, client_secret: app.clientSecret }),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok || typeof data.access_token !== "string") {
-    throw new Error(`LinkedIn did not issue a token: ${String(data.error_description ?? data.error ?? response.status)}`);
+    const detail = String(data.error_description ?? data.error ?? response.status);
+    if (response.status === 401 || (response.status === 400 && data.error === "invalid_grant")) {
+      throw new SocialError({ code: "reconnect_required", operation: "oauth.refresh", message: `LinkedIn token expired: ${detail}` });
+    }
+    throw new SocialError({
+      code: response.status === 429 ? "rate_limited" : "upstream_failure",
+      operation: "oauth.refresh",
+      message: `LinkedIn did not issue a token: ${detail}`,
+      upstreamStatus: response.status,
+    });
   }
   const expiresIn = typeof data.expires_in === "number" ? data.expires_in : undefined;
   return {
@@ -79,7 +90,7 @@ export async function refreshPagesToken(credential: PlatformCredential): Promise
 }
 
 async function api(path: string, accessToken: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`https://api.linkedin.com${path}`, {
+  const response = await fetchWithRetry(`https://api.linkedin.com${path}`, {
     headers: {
       authorization: `Bearer ${accessToken}`,
       "LinkedIn-Version": LINKEDIN_API_VERSION,

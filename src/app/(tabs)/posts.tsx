@@ -48,7 +48,7 @@ export default function Posts() {
           onChange={setView}
         />
         {view === "published" ? (
-          <Chips scroll testIDPrefix="posts-filter" options={platformOptions()} value={filter} onChange={setFilter} />
+          <Chips scroll bleed={16} testIDPrefix="posts-filter" options={platformOptions()} value={filter} onChange={setFilter} />
         ) : null}
       </View>
       <FlatList

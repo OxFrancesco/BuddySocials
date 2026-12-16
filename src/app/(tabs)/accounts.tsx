@@ -11,6 +11,7 @@ import { compact, relativeTime } from "@shared/format";
 import { PLATFORMS, PLATFORM_LABEL } from "@shared/platforms";
 import { noticeFor, setNotice, useConnect, useNotice } from "@/lib/connect";
 import { useNow } from "@/lib/hooks";
+import { isAccountSyncing, syncErrorText } from "@/lib/sync";
 import { Button } from "@/ui/button";
 import { PlatformLogo } from "@/ui/platform-logo";
 import { PlusButton } from "@/ui/plus";
@@ -19,10 +20,11 @@ import { color } from "@/theme";
 
 type Account = NonNullable<ReturnType<typeof useQuery<typeof api.accounts.list>>>[number];
 
-function statusOf(account: Account): string | null {
-  if (account.status === "syncing") return "Syncing";
+function statusOf(account: Account, now: number): string | null {
+  if (isAccountSyncing(account, now)) return "Syncing";
   if (account.status === "reconnect") return "Sign in again";
   if (account.status === "error") return account.lastError ?? "Sync failed";
+  if (account.publishOnly) return "Publishing only";
   if (account.limited?.length) return `No access to ${account.limited.join(", ")}`;
   return null;
 }
@@ -34,6 +36,7 @@ export default function Accounts() {
   const accounts = useQuery(api.accounts.list, {});
   const available = useQuery(api.connectStore.availability, {});
   const pagesAvailable = useQuery(api.connectStore.pagesAvailable, {}) === true;
+  const dmaAvailable = useQuery(api.connectStore.dmaAvailable, {}) === true;
   const syncNow = useMutation(api.accounts.syncNow);
   const disconnect = useMutation(api.connectStore.disconnect);
   const loadDemo = useMutation(api.accounts.loadDemo);
@@ -59,10 +62,10 @@ export default function Accounts() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg }}>
+    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
       <ScrollView
         style={{ backgroundColor: color.bg }}
-        contentContainerStyle={{ paddingTop: insets.top + 16, paddingHorizontal: 16, paddingBottom: 112, gap: 4 }}
+        contentContainerStyle={{ paddingTop: 12, paddingHorizontal: 16, paddingBottom: 112, gap: 4 }}
       >
         {notice ? (
           <View style={{ borderWidth: 2, borderColor: notice.error ? color.coral : color.fg, padding: 12, marginBottom: 12 }}>
@@ -83,17 +86,17 @@ export default function Accounts() {
               <Display size={20}>{PLATFORM_LABEL[platform]}</Display>
             </View>
             {list.map((account) => {
-              const status = statusOf(account);
+              const status = statusOf(account, now);
               const trouble = account.status === "error" || account.status === "reconnect";
               const details = [
-                account.followers ? `${compact(account.followers)} followers` : null,
+                account.followers ? `${compact(account.followers)} ${account.followers === 1 ? "follower" : "followers"}` : null,
                 account.lastSyncedAt ? `updated ${relativeTime(account.lastSyncedAt, now)}` : null,
               ].filter(Boolean);
               const demo = account.source === "demo";
               return (
                 <View key={account._id} testID={`account-${platform}`} style={{ paddingVertical: 14, gap: 10 }}>
                   <View style={{ gap: 4 }}>
-                    <Body numberOfLines={1}>{demo ? "Demo data" : account.handle}</Body>
+                    <Body numberOfLines={1}>{demo ? "Demo data" : account.handle.replace(/\s+/g, " ").trim()}</Body>
                     {status ? (
                       <Label size={10} tone={trouble ? "coral" : "dim"}>
                         {status}
@@ -112,7 +115,28 @@ export default function Accounts() {
                           onPress={() => void connect(platform, "reconnect", { pages: account.kind === "page" })}
                         />
                       ) : null}
-                      <Button testID={`sync-${platform}`} size="sm" variant="outline" label="Sync" onPress={() => void syncNow({ accountId: account._id })} />
+                      {account.publishOnly && dmaAvailable && account.status !== "reconnect" ? (
+                        <Button
+                          testID="connect-linkedin-posts"
+                          size="sm"
+                          variant="primary"
+                          label={busy === "linkedin" ? "Opening" : "Sync posts"}
+                          disabled={busy !== null}
+                          onPress={() => void connect("linkedin", "reconnect", { dma: true, accountId: account._id })}
+                        />
+                      ) : null}
+                      <Button
+                        testID={`sync-${platform}`}
+                        size="sm"
+                        variant="outline"
+                        label="Sync"
+                        onPress={() => {
+                          setNotice(null);
+                          void syncNow({ accountId: account._id }).catch((cause) =>
+                            setNotice({ text: syncErrorText(cause), error: true }),
+                          );
+                        }}
+                      />
                       <Button size="sm" variant="ghost" label="Disconnect" onPress={() => void disconnect({ accountId: account._id })} />
                     </View>
                   )}

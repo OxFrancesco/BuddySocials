@@ -40,6 +40,7 @@ export default function Inbox() {
         />
         <Chips
           scroll
+          bleed={16}
           testIDPrefix="inbox-platform"
           options={platformOptions()}
           value={filter}

@@ -89,11 +89,12 @@ export default function GoalEditor() {
   ];
 
   return (
-    <KeyboardAwareScrollView
-      style={{ backgroundColor: color.bg }}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 32, paddingHorizontal: 16, gap: 24 }}
-    >
+    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+      <KeyboardAwareScrollView
+        style={{ backgroundColor: color.bg }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.bottom + 32, paddingHorizontal: 16, gap: 24 }}
+      >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
         <Display testID="goal-preview" size={28} style={{ flex: 1 }}>
           {preview}
@@ -151,6 +152,7 @@ export default function GoalEditor() {
           />
         )}
       </View>
-    </KeyboardAwareScrollView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }

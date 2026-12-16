@@ -36,7 +36,7 @@ export function PostRow({ post, now }: { post: PostSummary; now: number }) {
         </Body>
         <Byline platform={post.platform} accountId={post.accountId} parts={[relativeTime(post.publishedAt, now)]} />
         {stats.length > 0 ? (
-          <View style={{ flexDirection: "row", gap: 14, marginTop: 2 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 14, rowGap: 2, marginTop: 2 }}>
             {stats.map(([name, value]) => (
               <Label key={name} size={10} tone="fg">
                 {compact(value as number)} {name}

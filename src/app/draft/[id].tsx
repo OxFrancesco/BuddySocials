@@ -531,11 +531,12 @@ export default function DraftEditor() {
   }
 
   return (
-    <KeyboardAwareScrollView
-      style={{ backgroundColor: color.bg }}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 32, paddingHorizontal: 16, gap: 20 }}
-    >
+    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+      <KeyboardAwareScrollView
+        style={{ backgroundColor: color.bg }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.bottom + 32, paddingHorizontal: 16, gap: 20 }}
+      >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
         <Button testID="close-draft" size="sm" variant="outline" label="Close" onPress={() => router.back()} />
         {done ? null : (
@@ -977,6 +978,7 @@ export default function DraftEditor() {
           onDone={(edit) => applyEdit(editing.key, edit)}
         />
       ) : null}
-    </KeyboardAwareScrollView>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }

@@ -48,7 +48,16 @@ export const pagesAvailable = query({
   },
 });
 
-const appValidator = v.optional(v.literal("linkedinPages"));
+/** Whether LinkedIn EU DMA personal post access can be offered alongside a personal LinkedIn profile. */
+export const dmaAvailable = query({
+  args: {},
+  handler: async (ctx) => {
+    if ((await optionalOwner(ctx)) === null) return false;
+    return Boolean(process.env.LINKEDIN_DMA_CLIENT_ID?.trim() && process.env.LINKEDIN_DMA_CLIENT_SECRET?.trim());
+  },
+});
+
+const appValidator = v.optional(v.union(v.literal("linkedinPages"), v.literal("linkedinDma")));
 
 export const saveAttempt = internalMutation({
   args: {
@@ -61,6 +70,7 @@ export const saveAttempt = internalMutation({
     client: v.optional(v.literal("desktop")),
     ownerLabel: v.optional(v.string()),
     app: appValidator,
+    accountId: v.optional(v.id("accounts")),
   },
   handler: async (ctx, args) => {
     await ctx.db.insert("connectAttempts", { ...args, createdAt: Date.now() });
@@ -105,7 +115,7 @@ export const storeConnection = internalMutation({
     sealed: v.object({ keyId: v.string(), iv: v.string(), ciphertext: v.string() }),
     expiresAt: v.optional(v.number()),
     scopes: v.optional(v.array(v.string())),
-    app: appValidator,
+    app: v.optional(v.literal("linkedinPages")),
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -122,6 +132,7 @@ export const storeConnection = internalMutation({
       await ctx.db.delete("accounts", account._id);
       await ctx.scheduler.runAfter(0, internal.accounts.purgeAccountData, { accountId: account._id });
     }
+    const syncStartedAt = Date.now();
     if (accountId === undefined) {
       accountId = await ctx.db.insert("accounts", {
         owner: args.owner,
@@ -131,39 +142,122 @@ export const storeConnection = internalMutation({
         handle: args.handle,
         displayName: args.displayName,
         status: "syncing",
-        syncStartedAt: Date.now(),
+        syncStartedAt,
         ...(args.scopes ? { scopes: args.scopes } : {}),
         ...(args.app ? { app: args.app } : {}),
       });
     } else {
-      await ctx.db.patch("accounts", accountId, { status: "syncing", syncStartedAt: Date.now(), lastError: undefined, displayName: args.displayName, ...(args.scopes ? { scopes: args.scopes } : {}) });
+      await ctx.db.patch("accounts", accountId, {
+        status: "syncing",
+        syncStartedAt,
+        lastError: undefined,
+        consecutiveErrors: 0,
+        displayName: args.displayName,
+        ...(args.scopes ? { scopes: args.scopes } : {}),
+      });
     }
-    const credential = await ctx.db
+    const credentials = await ctx.db
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("accountId", accountId))
-      .unique();
-    const fields = { ...args.sealed, updatedAt: Date.now(), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}) };
+      .take(5);
+    const credential = credentials.find((row) => row.purpose !== "dma") ?? null;
+    const fields = { purpose: "primary" as const, ...args.sealed, updatedAt: Date.now(), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}) };
     if (credential === null) await ctx.db.insert("credentials", { accountId, ...fields });
     else await ctx.db.replace("credentials", credential._id, { accountId, ...fields });
-    await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId, backfill: true });
+    await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId, backfill: true, syncStartedAt });
     return { accountId, existing: match !== undefined };
+  },
+});
+
+/** Attaches a LinkedIn EU DMA read-only credential onto an existing personal LinkedIn account. */
+export const storeDmaCredential = internalMutation({
+  args: {
+    owner: v.string(),
+    accountId: v.optional(v.id("accounts")),
+    sealed: v.object({ keyId: v.string(), iv: v.string(), ciphertext: v.string() }),
+    expiresAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    let account = args.accountId ? await ctx.db.get("accounts", args.accountId) : null;
+    if (account !== null && (account.owner !== args.owner || account.platform !== "linkedin")) {
+      account = null;
+    }
+    if (account === null) {
+      const candidates = await ctx.db
+        .query("accounts")
+        .withIndex("by_owner_and_platform", (q) => q.eq("owner", args.owner).eq("platform", "linkedin"))
+        .take(20);
+      account =
+        candidates.find((row) => row.source === "direct" && row.platformAccountId.startsWith("urn:li:person:")) ?? null;
+    }
+    if (account === null) return null;
+    const credentials = await ctx.db
+      .query("credentials")
+      .withIndex("by_account", (q) => q.eq("accountId", account._id))
+      .take(5);
+    const existing = credentials.find((row) => row.purpose === "dma") ?? null;
+    const fields = {
+      accountId: account._id,
+      purpose: "dma" as const,
+      ...args.sealed,
+      updatedAt: Date.now(),
+      ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}),
+    };
+    if (existing === null) await ctx.db.insert("credentials", fields);
+    else await ctx.db.replace("credentials", existing._id, fields);
+
+    const syncStartedAt = Date.now();
+    await ctx.db.patch("accounts", account._id, {
+      dmaConnected: true,
+      status: "syncing",
+      syncStartedAt,
+      lastError: undefined,
+      limited: undefined,
+      consecutiveErrors: 0,
+    });
+    await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: account._id, backfill: true, syncStartedAt });
+    return { accountId: account._id, handle: account.handle };
+  },
+});
+
+/** Clears an expired LinkedIn DMA credential so the account falls back to "Sync posts" without breaking publishing. */
+export const clearDmaCredential = internalMutation({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get("accounts", args.accountId);
+    if (account === null) return;
+    const credentials = await ctx.db
+      .query("credentials")
+      .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
+      .take(5);
+    for (const row of credentials) {
+      if (row.purpose === "dma") await ctx.db.delete("credentials", row._id);
+    }
+    await ctx.db.patch("accounts", args.accountId, { dmaConnected: false });
   },
 });
 
 export const replaceCredential = internalMutation({
   args: {
     accountId: v.id("accounts"),
+    purpose: v.optional(v.union(v.literal("primary"), v.literal("dma"))),
     sealed: v.object({ keyId: v.string(), iv: v.string(), ciphertext: v.string() }),
     expiresAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const credential = await ctx.db
+    const purpose = args.purpose ?? "primary";
+    const credentials = await ctx.db
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
-      .unique();
+      .take(5);
+    const credential =
+      purpose === "dma"
+        ? credentials.find((row) => row.purpose === "dma") ?? null
+        : credentials.find((row) => row.purpose !== "dma") ?? null;
     if (credential === null) return;
     await ctx.db.replace("credentials", credential._id, {
       accountId: args.accountId,
+      purpose,
       ...args.sealed,
       updatedAt: Date.now(),
       ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}),
