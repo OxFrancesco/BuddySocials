@@ -1,6 +1,6 @@
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FunctionReference } from "convex/server";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { api } from "../../convex/_generated/api";
 import { useNow } from "./hooks";
@@ -63,7 +63,8 @@ export function useSyncedQuery<Query extends FunctionReference<"query">>(
  * Triggers a sync the moment the app opens or returns to the foreground, and
  * keeps accounts fresh on a light cadence while the app stays open.
  */
-export function AutoSync() {
+export function AutoSync({ onReady }: { onReady?: () => void }) {
+  const [openSync, setOpenSync] = useState<"pending" | "ready" | "failed">("pending");
   const { isAuthenticated } = useConvexAuth();
   const syncOnOpen = useMutation(api.accounts.syncOnOpen);
   const lastTriggeredAt = useRef(0);
@@ -76,9 +77,7 @@ export function AutoSync() {
     lastTriggeredAt.current = now;
     inFlight.current = true;
     void syncOnOpen({})
-      .catch(() => {
-        // Silent in background; manual pull-to-refresh surfaces errors directly.
-      })
+      .then(() => setOpenSync("ready"), () => setOpenSync("failed"))
       .finally(() => {
         inFlight.current = false;
       });
@@ -115,6 +114,14 @@ export function AutoSync() {
       subscription.remove();
     };
   }, [isAuthenticated, trigger]);
+
+  // The mutation commits all claims before resolving. Only then can an idle list mean done.
+  const accounts = useQuery(api.accounts.list, onReady && openSync === "ready" ? {} : "skip");
+  useEffect(() => {
+    if (openSync === "failed" || (accounts && !accounts.some((account) => isAccountSyncing(account, Date.now())))) {
+      onReady?.();
+    }
+  }, [accounts, openSync, onReady]);
 
   return null;
 }

@@ -5,7 +5,7 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -13,7 +13,8 @@ import { ChartThemeProvider } from "react-native-dither-kit";
 import { createConvexClerkAuth } from "@/lib/convex-clerk-auth";
 import { clerkPublishableKey, convexUrl } from "@/lib/config";
 import { HomeWidgetSync } from "@/home-widgets/sync";
-import { AutoSync } from "@/lib/sync";
+import { AutoSync, SYNC_VISIBLE_MS } from "@/lib/sync";
+import { LaunchScreen } from "@/ui/launch-screen";
 import { Body } from "@/ui/text";
 import { color, font } from "@/theme";
 
@@ -74,37 +75,58 @@ export default function RootLayout() {
 
 function Navigator() {
   const { isLoaded, isSignedIn } = useAuth();
-  if (!isLoaded) return <View style={{ flex: 1, backgroundColor: color.bg }} />;
+  const [launching, setLaunching] = useState(true);
+  const finish = useCallback(() => setLaunching(false), []);
   const signedIn = isSignedIn === true;
+
+  if (launching && isLoaded && !signedIn) setLaunching(false);
+
+  useEffect(() => {
+    if (!launching || !signedIn) return;
+    const timer = setTimeout(finish, SYNC_VISIBLE_MS);
+    return () => clearTimeout(timer);
+  }, [finish, launching, signedIn]);
+
   return (
     <>
       {signedIn ? (
         <>
-          <AutoSync />
+          <AutoSync onReady={launching ? finish : undefined} />
           <HomeWidgetSync />
         </>
       ) : null}
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg }, animation: "default" }}>
-        <Stack.Protected guard={signedIn}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="post/[id]" />
-          <Stack.Screen
-            name="widget/[id]"
-            options={{ presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, contentStyle: { backgroundColor: color.bg, borderTopWidth: 3, borderTopColor: color.fg } }}
-          />
-          <Stack.Screen
-            name="add-account"
-            options={{ presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: true, contentStyle: { backgroundColor: color.bg } }}
-          />
-          <Stack.Screen name="add-widget" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
-          <Stack.Screen name="goal/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
-          <Stack.Screen name="draft/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
-        </Stack.Protected>
-        <Stack.Protected guard={!signedIn}>
-          <Stack.Screen name="sign-in" />
-        </Stack.Protected>
-        <Stack.Screen name="sso-callback" />
-      </Stack>
+      {isLoaded ? (
+        <View style={{ flex: 1 }} aria-hidden={launching}>
+          <Routes signedIn={signedIn} />
+        </View>
+      ) : null}
+      {launching ? <LaunchScreen canSkip={signedIn} onFinish={finish} /> : null}
     </>
+  );
+}
+
+function Routes({ signedIn }: { signedIn: boolean }) {
+  return (
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg }, animation: "default" }}>
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="post/[id]" />
+        <Stack.Screen
+          name="widget/[id]"
+          options={{ presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, contentStyle: { backgroundColor: color.bg, borderTopWidth: 3, borderTopColor: color.fg } }}
+        />
+        <Stack.Screen
+          name="add-account"
+          options={{ presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: true, contentStyle: { backgroundColor: color.bg } }}
+        />
+        <Stack.Screen name="add-widget" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+        <Stack.Screen name="goal/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+        <Stack.Screen name="draft/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn}>
+        <Stack.Screen name="sign-in" />
+      </Stack.Protected>
+      <Stack.Screen name="sso-callback" />
+    </Stack>
   );
 }
