@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { Area, AreaChart, Bar, BarChart, Sparkline, Tooltip } from "react-native-dither-kit";
 import { compact, grouped, percentChange, shortDay, signedPercent } from "@shared/format";
 import { METRIC_LABEL, metricValue } from "@shared/metrics";
@@ -261,21 +261,29 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
       .sort((a, b) => b.total - a.total);
   }, [overview, config.metric]);
 
+  const [selected, setSelected] = useState<Platform | null>(null);
+  const [point, setPoint] = useState<number | null>(null);
+  const canFocus = chart === "lines" && (entries?.length ?? 0) > 1;
+  const focused = canFocus ? entries?.find((entry) => entry.platform === selected) : undefined;
+  const visible = useMemo(() => (focused ? [focused] : entries), [entries, focused]);
+  const estimatedDays = config.metric === "views" ? overview?.pendingYouTubeDays : undefined;
+
   const chartConfig = useMemo(
     () =>
-      entries
+      visible
         ? Object.fromEntries(
-            entries.map((entry) => [entry.platform, { label: PLATFORM_LABEL[entry.platform], color: PLATFORM_COLOR[entry.platform] }]),
+            visible.map((entry) => [entry.platform, { label: PLATFORM_LABEL[entry.platform], color: PLATFORM_COLOR[entry.platform] }]),
           )
         : {},
-    [entries],
+    [visible],
   );
 
-  const data = useMemo<Record<string, number | string>[]>(() => {
+  const data = useMemo<Record<string, number | string | boolean>[]>(() => {
     if (!entries || !overview || entries.length === 0) return [];
     if (chart === "bars") {
       return entries.map((entry) => ({
         label: PLATFORM_LABEL[entry.platform],
+        estimated: entry.platform === "youtube" && !!estimatedDays?.length,
         ...Object.fromEntries(entries.map((other) => [other.platform, other.platform === entry.platform ? entry.total : 0])),
       }));
     }
@@ -287,24 +295,40 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
       const start = Math.max(0, end - bucket);
       return {
         label: shortDay(overview.days[start]!),
+        estimated: overview.days.slice(start, end).some((day) => estimatedDays?.includes(day)),
         ...Object.fromEntries(entries.map((entry) => [entry.platform, entry.days.slice(start, end).reduce((a, b) => a + b, 0)])),
       };
     });
-  }, [entries, overview, chart]);
+  }, [entries, overview, chart, estimatedDays]);
 
   if (entries === undefined || overview === undefined) return <Loading />;
   if (entries === null || overview === null || entries.length === 0) return <Empty />;
 
+  const isEstimate = (platform: Platform) => platform === "youtube" && !!estimatedDays?.length;
+  const formatPoint = (value: number, platform: string) => {
+    if (platform !== "youtube" || point === null || !data[point]?.estimated) return grouped(value);
+    return value === 0 ? "Pending" : `≈${grouped(value)}`;
+  };
   const showChange = chart === "bars" && (rows > 1 || cols >= 4);
 
   return (
     <View style={{ flex: 1, gap: 8 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 4 }}>
         {entries.map((entry) => (
-          <View key={entry.platform} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            {/* The logo in the series colour doubles as the legend swatch. */}
+          <Pressable
+            key={entry.platform}
+            disabled={!canFocus}
+            accessibilityRole={canFocus ? "button" : "text"}
+            accessibilityLabel={`${PLATFORM_LABEL[entry.platform]} ${isEstimate(entry.platform) ? "about " : ""}${grouped(entry.total)}`}
+            accessibilityState={{ selected: focused === entry }}
+            accessibilityHint={canFocus ? (focused === entry ? "Show all platforms" : "Show only this platform") : undefined}
+            hitSlop={6}
+            onPress={() => setSelected(focused === entry ? null : entry.platform)}
+            style={{ flexDirection: "row", alignItems: "center", gap: 6, opacity: focused && focused !== entry ? 0.6 : 1 }}
+          >
             <PlatformLogo platform={entry.platform} size={11} tint={PLATFORM_COLOR[entry.platform]} />
             <Label size={10} tone="fg">
+              {isEstimate(entry.platform) ? "≈" : ""}
               {compact(entry.total)}
             </Label>
             {showChange && entry.change !== undefined ? (
@@ -312,17 +336,16 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
                 {signedPercent(entry.change)}
               </Label>
             ) : null}
-          </View>
+          </Pressable>
         ))}
       </View>
       <Bleed>
         {chart === "lines" ? (
-          <AreaChart data={data} config={chartConfig} style={CHART_FILL} margins={AREA_MARGINS} animate>
-            {/* Biggest platform first so the smaller areas draw over it. */}
-            {entries.map((entry) => (
+          <AreaChart data={data} config={chartConfig} style={CHART_FILL} margins={AREA_MARGINS} onHoverChange={setPoint} animate>
+            {visible?.map((entry) => (
               <Area key={entry.platform} dataKey={entry.platform} variant="gradient" />
             ))}
-            <Tooltip labelKey="label" valueFormatter={formatGrouped} />
+            <Tooltip labelKey="label" valueFormatter={formatPoint} />
           </AreaChart>
         ) : (
           <BarChart
@@ -331,12 +354,13 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
             stackType={chart === "weeks" ? "default" : "stacked"}
             style={CHART_FILL}
             margins={MIX_BAR_MARGINS}
+            onHoverChange={setPoint}
             animate
           >
             {entries.map((entry) => (
               <Bar key={entry.platform} dataKey={entry.platform} variant="gradient" />
             ))}
-            <Tooltip labelKey="label" valueFormatter={formatGrouped} />
+            <Tooltip labelKey="label" valueFormatter={formatPoint} />
           </BarChart>
         )}
       </Bleed>

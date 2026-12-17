@@ -2,6 +2,7 @@ import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalQuery, query, type QueryCtx } from "./_generated/server";
+import { pendingYouTubeViews } from "./lib/youtubeViews";
 import { optionalOwner } from "./lib/owner";
 import { metricValidator, platformValidator } from "./validators";
 import { addDays } from "../shared/format";
@@ -38,6 +39,7 @@ export type Overview = {
   /** Per platform, totals for the period before `days`. */
   previous: Record<string, DayCounters>;
   followersTotal: Record<string, number>;
+  pendingYouTubeDays?: string[];
 };
 
 export async function loadOverview(ctx: QueryCtx, owner: string, today: string, length: number): Promise<Overview> {
@@ -77,7 +79,12 @@ export async function loadOverview(ctx: QueryCtx, owner: string, today: string, 
       previous[row.platform] = add(previous[row.platform]!, counters(row));
     }
   }
-  return { days, platforms, series, previous, followersTotal };
+  const estimates = await pendingYouTubeViews(ctx, owner, accounts, rows, days);
+  for (const [day, views] of estimates) {
+    const index = position.get(day);
+    if (index !== undefined) series.youtube![index]!.views += views;
+  }
+  return { days, platforms, series, previous, followersTotal, pendingYouTubeDays: days.filter((day) => estimates.has(day)) };
 }
 
 export const overview = query({
