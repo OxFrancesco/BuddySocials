@@ -1,6 +1,6 @@
 import { ClerkProvider, useAuth } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
-import { ConvexProviderWithAuth, ConvexReactClient } from "convex/react";
+import { ConvexProviderWithAuth, ConvexReactClient, useConvexAuth } from "convex/react";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -44,13 +44,9 @@ const chartTheme = {
 export default function RootLayout() {
   const convex = useMemo(() => (convexUrl ? new ConvexReactClient(convexUrl) : null), []);
 
-  useEffect(() => {
-    void SplashScreen.hideAsync();
-  }, []);
-
   if (!clerkPublishableKey || !convex) {
     return (
-      <View style={{ flex: 1, backgroundColor: color.bg, justifyContent: "center", padding: 24 }}>
+      <View onLayout={SplashScreen.hide} style={{ flex: 1, backgroundColor: color.bg, justifyContent: "center", padding: 24 }}>
         <Body>Missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY or EXPO_PUBLIC_CONVEX_URL.</Body>
       </View>
     );
@@ -75,6 +71,7 @@ export default function RootLayout() {
 
 function Navigator() {
   const { isLoaded, isSignedIn } = useAuth();
+  const { isAuthenticated } = useConvexAuth();
   const [launching, setLaunching] = useState(true);
   const finish = useCallback(() => setLaunching(false), []);
   const signedIn = isSignedIn === true;
@@ -88,20 +85,16 @@ function Navigator() {
   }, [finish, launching, signedIn]);
 
   return (
-    <>
-      {signedIn ? (
-        <>
-          <AutoSync onReady={launching ? finish : undefined} />
-          <HomeWidgetSync />
-        </>
-      ) : null}
+    <View style={{ flex: 1 }} onLayout={SplashScreen.hide}>
+      {signedIn && isAuthenticated ? <AutoSync onReady={launching ? finish : undefined} /> : null}
+      {signedIn ? <HomeWidgetSync /> : null}
       {isLoaded ? (
         <View style={{ flex: 1 }} aria-hidden={launching}>
           <Routes signedIn={signedIn} />
         </View>
       ) : null}
       {launching ? <LaunchScreen canSkip={signedIn} onFinish={finish} /> : null}
-    </>
+    </View>
   );
 }
 

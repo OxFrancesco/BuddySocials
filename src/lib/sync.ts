@@ -1,4 +1,4 @@
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import type { FunctionReference } from "convex/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -60,31 +60,32 @@ export function useSyncedQuery<Query extends FunctionReference<"query">>(
 }
 
 /**
- * Triggers a sync the moment the app opens or returns to the foreground, and
- * keeps accounts fresh on a light cadence while the app stays open.
+ * Mounted only while Convex is authenticated. A reconnect starts a new check
+ * without carrying over the previous session's response or cooldown.
  */
 export function AutoSync({ onReady }: { onReady?: () => void }) {
   const [openSync, setOpenSync] = useState<"pending" | "ready" | "failed">("pending");
-  const { isAuthenticated } = useConvexAuth();
   const syncOnOpen = useMutation(api.accounts.syncOnOpen);
   const lastTriggeredAt = useRef(0);
   const inFlight = useRef(false);
 
   const trigger = useCallback(() => {
-    if (!isAuthenticated || inFlight.current) return;
+    if (inFlight.current) return;
     const now = Date.now();
     if (now - lastTriggeredAt.current < OPEN_TRIGGER_GUARD_MS) return;
     lastTriggeredAt.current = now;
     inFlight.current = true;
     void syncOnOpen({})
-      .then(() => setOpenSync("ready"), () => setOpenSync("failed"))
+      .then(() => setOpenSync("ready"), () => {
+        lastTriggeredAt.current = 0;
+        setOpenSync("failed");
+      })
       .finally(() => {
         inFlight.current = false;
       });
-  }, [isAuthenticated, syncOnOpen]);
+  }, [syncOnOpen]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
     trigger();
 
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -113,14 +114,26 @@ export function AutoSync({ onReady }: { onReady?: () => void }) {
       stopTimer();
       subscription.remove();
     };
-  }, [isAuthenticated, trigger]);
+  }, [trigger]);
 
   // The mutation commits all claims before resolving. Only then can an idle list mean done.
   const accounts = useQuery(api.accounts.list, onReady && openSync === "ready" ? {} : "skip");
   useEffect(() => {
-    if (openSync === "failed" || (accounts && !accounts.some((account) => isAccountSyncing(account, Date.now())))) {
-      onReady?.();
+    if (!onReady) return;
+    if (openSync === "failed") return onReady();
+    if (!accounts) return;
+
+    // Abandoned syncs expire without another database update.
+    const now = Date.now();
+    let deadline = now;
+    for (const account of accounts) {
+      if (isAccountSyncing(account, now) && account.syncStartedAt !== null) {
+        deadline = Math.max(deadline, account.syncStartedAt + SYNC_VISIBLE_MS);
+      }
     }
+    if (deadline === now) return onReady();
+    const timer = setTimeout(onReady, deadline - now);
+    return () => clearTimeout(timer);
   }, [accounts, openSync, onReady]);
 
   return null;

@@ -1,9 +1,9 @@
-import { Canvas, Path, usePathValue, type SkPathBuilder } from "@shopify/react-native-skia";
-import { useEffect, useState } from "react";
+import { Canvas, Fill, Path, Skia } from "@shopify/react-native-skia";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
 import Animated, {
   cancelAnimation, Easing, FadeOut, useDerivedValue, useReducedMotion,
-  useSharedValue, withRepeat, withTiming,
+  useSharedValue, withRepeat, withTiming, type DerivedValue,
 } from "react-native-reanimated";
 import { GRID, markCells } from "@shared/mark";
 import { color, motion } from "@/theme";
@@ -48,19 +48,22 @@ function projection(phase: number, progress: number, size: number) {
   };
 }
 
-function drawFace(path: SkPathBuilder, view: ReturnType<typeof projection>, face: "top" | "side" | "front") {
-  "worklet";
-  const { center, baseline, right, slope, down, depthX, depthY, lift } = view;
-  for (const strip of strips) {
-    const col = face === "side" ? strip.x + strip.width : strip.x;
-    const x = center + col * right - depthX / 2;
-    const y = baseline + col * slope + (strip.y - lift[strip.bar]!) * down - depthY / 2;
-    const dx = face === "side" ? 0 : strip.width * right;
-    const dy = face === "side" ? strip.height * down : strip.width * slope;
-    const ex = face === "front" ? 0 : depthX;
-    const ey = face === "front" ? strip.height * down : depthY;
-    path.moveTo(x, y).rLineTo(dx, dy).rLineTo(ex, ey).rLineTo(-dx, -dy).close();
-  }
+function useFace(view: DerivedValue<ReturnType<typeof projection>>, face: "top" | "side" | "front") {
+  const path = useMemo(() => Skia.PathBuilder.Make(), []);
+  return useDerivedValue(() => {
+    const { center, baseline, right, slope, down, depthX, depthY, lift } = view.get();
+    for (const strip of strips) {
+      const col = face === "side" ? strip.x + strip.width : strip.x;
+      const x = center + col * right - depthX / 2;
+      const y = baseline + col * slope + (strip.y - lift[strip.bar]!) * down - depthY / 2;
+      const dx = face === "side" ? 0 : strip.width * right;
+      const dy = face === "side" ? strip.height * down : strip.width * slope;
+      const ex = face === "front" ? 0 : depthX;
+      const ey = face === "front" ? strip.height * down : depthY;
+      path.moveTo(x, y).rLineTo(dx, dy).rLineTo(ex, ey).rLineTo(-dx, -dy).close();
+    }
+    return path.detach();
+  });
 }
 
 const exit = FadeOut.duration(motion.ui).easing(motion.easeOut);
@@ -90,18 +93,9 @@ export function LaunchScreen({ canSkip, onFinish }: { canSkip: boolean; onFinish
   }, [canSkip]);
 
   const view = useDerivedValue(() => projection(phase.get(), progress.get(), size));
-  const side = usePathValue((path) => {
-    "worklet";
-    drawFace(path, view.get(), "side");
-  });
-  const top = usePathValue((path) => {
-    "worklet";
-    drawFace(path, view.get(), "top");
-  });
-  const front = usePathValue((path) => {
-    "worklet";
-    drawFace(path, view.get(), "front");
-  });
+  const side = useFace(view, "side");
+  const top = useFace(view, "top");
+  const front = useFace(view, "front");
 
   return (
     <Animated.View
@@ -109,11 +103,13 @@ export function LaunchScreen({ canSkip, onFinish }: { canSkip: boolean; onFinish
       style={[StyleSheet.absoluteFill, { backgroundColor: color.bg, alignItems: "center", justifyContent: "center" }]}
     >
       <Canvas
+        androidWarmup
         style={{ width: size, height: size }}
         accessible
         accessibilityRole="progressbar"
         accessibilityLabel={canSkip ? "Syncing accounts" : "Opening BuddySocials"}
       >
+        <Fill color={color.bg} />
         <Path path={side} color="#79251E" />
         <Path path={top} color="#FF9585" />
         <Path path={front} color={color.coral} />
