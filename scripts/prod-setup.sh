@@ -6,8 +6,9 @@
 #   ./scripts/prod-setup.sh
 #
 # What it does:
-#   1. Copies each platform's developer app keys (YouTube, Instagram, TikTok, X, LinkedIn, Facebook)
-#      from the dev deployment to prod. Values are piped, never printed.
+#   1. Copies each platform's developer app keys (YouTube, Instagram, TikTok, LinkedIn, Facebook)
+#      from the dev deployment to prod. Values are piped, never printed. X is left out on purpose:
+#      it bills the app for every user's posts. See docs/launch.md.
 #   2. Gives prod its own fresh CREDENTIALS_KEY, so prod tokens are never readable with the dev key.
 #   3. Sets the Clerk production instance (a Clerk *development* instance must not serve real users).
 #   4. Deploys the functions to prod (PROD_SITE_URL overrides the site URL it prints) and prints the OAuth redirect URIs to register on each platform.
@@ -30,7 +31,6 @@ copy=(
   INSTAGRAM_CLIENT_ID INSTAGRAM_CLIENT_SECRET
   TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET
   TIKTOK_BUSINESS_APP_ID TIKTOK_BUSINESS_APP_SECRET TIKTOK_BUSINESS_ENABLED
-  X_CLIENT_ID X_CLIENT_SECRET
   LINKEDIN_CLIENT_ID LINKEDIN_CLIENT_SECRET LINKEDIN_SCOPES
   LINKEDIN_DMA_CLIENT_ID LINKEDIN_DMA_CLIENT_SECRET
   LINKEDIN_PAGES_CLIENT_ID LINKEDIN_PAGES_CLIENT_SECRET LINKEDIN_PAGES_ENABLED LINKEDIN_PAGES_SCOPES

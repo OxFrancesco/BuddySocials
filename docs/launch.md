@@ -47,8 +47,8 @@ business document to upload is the Certificate of Incorporation, from Stripe Atl
 Two running costs to decide on first:
 
 - **X** charges the app $0.005 for each post it reads, once per post per day. Someone with 50 or more
-  posts costs about $7.50 a month. `X_CLIENT_ID` is set in production
-  today, so remove it before launch unless the app is paid.
+  posts costs about $7.50 a month. X is off in production: its keys were removed on 22 December 2026.
+  To bring it back, set `X_CLIENT_ID` and `X_CLIENT_SECRET` there again; they are still on dev.
 - **YouTube** shares 10,000 quota units a day across every user. At one sync every 15 minutes that is
   likely a few dozen channels. More needs the YouTube audit and quota form.
 
