@@ -5,7 +5,7 @@ platform's own documentation on 22 December 2026.
 
 ## Order
 
-1. Fix the price line in `site/terms.html`, then run `scripts/deploy-site.sh`. Reviewers open these pages.
+1. Keep the legal pages in `site/` current with `scripts/deploy-site.sh`. Reviewers open them.
 2. Submit TikTok, Meta and Google. They run in parallel and each takes days to weeks.
 3. Run `scripts/prod-setup.sh` to bring the production backend up to `main`.
 4. Build with EAS and start the Play test.
