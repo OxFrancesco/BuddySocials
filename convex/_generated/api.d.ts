@@ -26,6 +26,7 @@ import type * as layouts from "../layouts.js";
 import type * as lib_connectErrors from "../lib/connectErrors.js";
 import type * as lib_owner from "../lib/owner.js";
 import type * as lib_postCounters from "../lib/postCounters.js";
+import type * as lib_postDigest from "../lib/postDigest.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
 import type * as lib_signedRequest from "../lib/signedRequest.js";
 import type * as lib_youtubeViews from "../lib/youtubeViews.js";
@@ -76,6 +77,7 @@ declare const fullApi: ApiFromModules<{
   "lib/connectErrors": typeof lib_connectErrors;
   "lib/owner": typeof lib_owner;
   "lib/postCounters": typeof lib_postCounters;
+  "lib/postDigest": typeof lib_postDigest;
   "lib/rateLimits": typeof lib_rateLimits;
   "lib/signedRequest": typeof lib_signedRequest;
   "lib/youtubeViews": typeof lib_youtubeViews;
