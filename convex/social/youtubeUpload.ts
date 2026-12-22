@@ -2,18 +2,18 @@
  * Uploads a stored video to YouTube with its resumable upload API:
  * https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
  *
- * The video is read from storage a piece at a time and passed straight on, so a large one never
- * sits in memory. The published SDK (0.5.0) can't do this job: it asks YouTube for a part it refuses,
+ * The video goes a piece at a time from storage straight to YouTube, so none of it passes through here. The published SDK (0.5.0) can't do this job: it asks YouTube for a part it refuses,
  * fails on YouTube's "keep going" answer between pieces, and runs out of memory on a 100 MB video.
  */
+
+import type { SendRange } from "../lib/fileStore";
 
 const START = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
 /** YouTube takes pieces in multiples of 256 KB. */
 const PIECE = 16 * 1024 * 1024;
 
 type Video = {
-  /** Where the stored file can be read, with support for partial reads. */
-  sourceUrl: string;
+  send: SendRange;
   byteSize: number;
   mimeType: string;
   title: string;
@@ -54,18 +54,14 @@ export async function uploadToYouTube(video: Video, accessToken: string): Promis
   const session = start.headers.get("location");
   if (!session || !session.startsWith("https://www.googleapis.com/")) throw new Error("YouTube didn't say where to upload the video. Publish again.");
   for (let from = 0; from < video.byteSize; from += PIECE) {
-    const to = Math.min(from + PIECE, video.byteSize) - 1;
-    const piece = await fetch(video.sourceUrl, { headers: { range: `bytes=${from}-${to}` } });
-    const bytes = piece.status === 206 ? await piece.arrayBuffer() : null;
-    if (bytes === null || bytes.byteLength !== to - from + 1) throw new Error("The video couldn't be read from storage. Publish again.");
-    // YouTube answers every piece but the last with 308, which fetch would otherwise treat as a redirect.
-    const sent = await fetch(session, {
-      method: "PUT",
-      headers: { "content-type": video.mimeType, "content-range": `bytes ${from}-${to}/${video.byteSize}` },
-      body: bytes,
-      redirect: "manual",
+    const end = Math.min(from + PIECE, video.byteSize);
+    const answer = await video.send({ start: from, end }, session, {
+      "content-type": video.mimeType,
+      "content-range": `bytes ${from}-${end - 1}/${video.byteSize}`,
     });
-    if (sent.status === 308) continue;
+    // YouTube answers every piece but the last with 308.
+    if (answer.status === 308) continue;
+    const sent = new Response(answer.body, { status: answer.status });
     if (!sent.ok) throw await refusal(sent);
     const id = ((await sent.json().catch(() => null)) as { id?: string } | null)?.id;
     if (!id) throw new Error("YouTube took the video but didn't say where it is. Check YouTube before publishing again.");

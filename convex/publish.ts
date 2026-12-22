@@ -16,6 +16,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { requireOwner } from "./lib/owner";
+import { fileUrl, rangeSender, readFile } from "./lib/fileStore";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { jpegSize } from "./social/probe";
 import { sendToTikTokInbox } from "./social/tiktokInbox";
@@ -47,19 +48,19 @@ async function attachmentFor(
 ): Promise<MediaAttachment> {
   // Instagram fetches each file itself from a public link, so the video never passes through here.
   if (platform === "instagram") {
-    const url = await ctx.storage.getUrl(item.storageId);
+    const url = await fileUrl(ctx, item.storageId);
     if (url === null) throw missing();
     // Every image in a carousel has to share one shape, and Instagram wants to know it up front.
     let size: { width: number; height: number } | null = null;
     if (carousel && item.kind === "image") {
-      const blob = await ctx.storage.get(item.storageId);
+      const blob = await readFile(ctx, item.storageId);
       if (blob === null) throw missing();
       size = await jpegSize(blob);
       if (size === null) throw new Error("One of the images couldn't be read. Export it again as JPEG.");
     }
     return { kind: item.kind, source: { kind: "https-url", url }, mimeType: item.mimeType, byteSize: item.byteSize, ...(size ?? {}) };
   }
-  const blob = await ctx.storage.get(item.storageId);
+  const blob = await readFile(ctx, item.storageId);
   if (blob === null) throw missing();
   return {
     kind: item.kind,
@@ -74,13 +75,11 @@ async function attachmentFor(
  * TikTok posts go to the creator's TikTok inbox, where they add the caption and choose who sees it.
  * That needs no app audit, unlike posting directly.
  */
-async function sendToTikTok(ctx: ActionCtx, loaded: Loaded, draft: Doc<"drafts">, accountRef: ConnectedAccountRef): Promise<DeliveryOutcome> {
+async function sendToTikTok(loaded: Loaded, draft: Doc<"drafts">, accountRef: ConnectedAccountRef): Promise<DeliveryOutcome> {
   const video = draft.media[0];
   if (video === undefined || video.kind !== "video") throw new Error("TikTok needs a video.");
   if (loaded.credential === null) throw new Error("Sign in to TikTok again, then publish.");
-  const blob = await ctx.storage.get(video.storageId);
-  if (blob === null) throw missing();
-  const publishId = await sendToTikTokInbox(blob, video.mimeType, loaded.credential.accessToken);
+  const publishId = await sendToTikTokInbox(rangeSender(video.storageId), video.byteSize, video.mimeType, loaded.credential.accessToken);
   return {
     state: "processing",
     targetIndex: 0,
@@ -95,18 +94,16 @@ async function sendToYouTube(ctx: ActionCtx, loaded: Loaded, draft: Doc<"drafts"
   const video = draft.media[0];
   if (video === undefined || video.kind !== "video") throw new Error("YouTube needs a video.");
   if (loaded.credential === null) throw new Error("Sign in to YouTube again, then publish.");
-  const sourceUrl = await ctx.storage.getUrl(video.storageId);
-  if (sourceUrl === null) throw missing();
   const text = textForPlatform(draft.text, "youtube", draft.platformText).trim();
   const visibility = draft.youtubeVisibility ?? YOUTUBE_VISIBILITY;
   const videoId = await uploadToYouTube(
-    { sourceUrl, byteSize: video.byteSize, mimeType: video.mimeType, title: youtubeTitle(text, video.filename, draft.title), description: text, visibility },
+    { send: rangeSender(video.storageId), byteSize: video.byteSize, mimeType: video.mimeType, title: youtubeTitle(text, video.filename, draft.title), description: text, visibility },
     loaded.credential.accessToken,
   );
   // The video is up either way; a cover YouTube refuses is no reason to call the post failed.
   if (draft.cover) {
     try {
-      const cover = await ctx.storage.get(draft.cover.storageId);
+      const cover = await readFile(ctx, draft.cover.storageId);
       if (cover !== null) await setYouTubeThumbnail(videoId, cover, loaded.credential.accessToken);
     } catch (error) {
       console.error("publish youtube cover", String(error));
@@ -130,7 +127,7 @@ async function sendToFacebook(ctx: ActionCtx, loaded: Loaded, draft: Doc<"drafts
   if (loaded.credential === null) throw new Error("Sign in to Facebook again, then publish.");
   const urls: string[] = [];
   for (const item of draft.media) {
-    const url = await ctx.storage.getUrl(item.storageId);
+    const url = await fileUrl(ctx, item.storageId);
     if (url === null) throw missing();
     urls.push(url);
   }
@@ -224,13 +221,13 @@ export const deliver = internalAction({
       if (loaded === null) throw new Error("This account was disconnected.");
       const { account } = loaded;
       // A Reel's cover is fetched by Instagram from a link, like the video.
-      const reelCoverUrl = account.platform === "instagram" && draft.cover ? await ctx.storage.getUrl(draft.cover.storageId) : null;
+      const reelCoverUrl = account.platform === "instagram" && draft.cover ? await fileUrl(ctx, draft.cover.storageId) : null;
       const social = reelCoverUrl ? socialFor(adapterFor(account, loaded.credential, { reelCoverUrl })) : loaded.social;
       const accountRef = connectedAccountRef({ backend: "default", platform: account.platform, accountId: account.platformAccountId });
       const direct = account.source === "direct";
       let outcome: DeliveryOutcome | undefined =
         direct && account.platform === "tiktok"
-          ? await sendToTikTok(ctx, loaded, draft, accountRef)
+          ? await sendToTikTok(loaded, draft, accountRef)
           : direct && account.platform === "youtube"
             ? await sendToYouTube(ctx, loaded, draft, accountRef)
             : direct && account.platform === "facebook"
@@ -326,7 +323,7 @@ export const applyCover = internalAction({
     try {
       const loaded = await load(ctx, found.delivery.accountId);
       if (loaded === null || loaded.credential === null) throw new Error("Sign in to YouTube again to set the cover.");
-      const cover = await ctx.storage.get(found.draft.cover.storageId);
+      const cover = await readFile(ctx, found.draft.cover.storageId);
       if (cover === null) throw new Error("The cover is missing. Add it again.");
       await setYouTubeThumbnail(found.delivery.platformPostId, cover, loaded.credential.accessToken);
       return null;

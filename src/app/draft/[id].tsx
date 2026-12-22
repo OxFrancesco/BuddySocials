@@ -37,7 +37,7 @@ import { color, font } from "@/theme";
 
 /** A file as the server recorded it. */
 type Media = {
-  storageId: Id<"_storage">;
+  storageId: string;
   kind: DraftMediaKind;
   mimeType: string;
   byteSize: number;
@@ -61,7 +61,7 @@ type Tile = {
 };
 
 type CoverState = {
-  storageId: Id<"_storage">;
+  storageId: string;
   preview: string | null;
 };
 
@@ -369,7 +369,7 @@ export default function DraftEditor() {
 
   async function upload(uri: string, kind: DraftMediaKind, mimeType: string, filename: string | undefined, onProgress?: (fraction: number) => void) {
     if (sizeOf(uri) > (kind === "image" ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES)) throw new Refusal(tooBig(kind));
-    const storageId = (await uploadFile(uri, mimeType, await generateUploadUrl({}), onProgress)) as Id<"_storage">;
+    const storageId = await uploadFile(uri, mimeType, await generateUploadUrl({}), onProgress);
     const record = await attach({ storageId, ...(filename ? { filename } : {}) });
     const item: Media = {
       storageId: record.storageId,

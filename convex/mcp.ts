@@ -307,7 +307,7 @@ const TOOLS = [
   {
     name: "create_media_upload",
     description:
-      "For a file on your own machine: returns a one-hour upload_url. POST the file's raw bytes to it with the file's Content-Type header (image/jpeg, image/png, video/mp4). The JSON answer has storageId; pass that as a media_id in media_ids.",
+      "For a file on your own machine: returns a one-hour upload_url. POST the file's raw bytes to it with the file's Content-Type header (image/jpeg, image/png, video/mp4). The JSON answer has storageId; pass that as a media_id in media_ids. A file can be up to 100 MB this way; for a larger video use add_media_from_url.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ] as const;
@@ -370,22 +370,24 @@ function ids(value: unknown): Id<"accounts">[] {
 }
 
 /** Registers each named upload for this owner and returns the IDs, or undefined when none were given. */
-async function media(ctx: ActionCtx, owner: string, value: unknown): Promise<Id<"_storage">[] | undefined> {
+async function media(ctx: ActionCtx, owner: string, value: unknown): Promise<string[] | undefined> {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) throw new Error("media_ids must be a list of media IDs.");
-  for (const storageId of value as Id<"_storage">[]) {
+  const ids: string[] = [];
+  for (const storageId of value as string[]) {
     try {
-      await ctx.runMutation(internal.media.attachInternal, { owner, storageId });
+      const file = await ctx.runMutation(internal.media.attachInternal, { owner, storageId });
+      ids.push(file.storageId);
     } catch (error) {
       // An ID that was never an upload fails before it reaches the server's own wording.
       throw new Error(String(error).includes("Uncaught Error: ") ? readable(error) : `${storageId} is not a media ID from add_media_from_url or create_media_upload.`);
     }
   }
-  return value as Id<"_storage">[];
+  return ids;
 }
 
 /** Registers the cover upload for this owner. Undefined leaves a draft's cover alone; null takes it off. */
-async function cover(ctx: ActionCtx, owner: string, value: unknown): Promise<{ cover?: Id<"_storage"> | null }> {
+async function cover(ctx: ActionCtx, owner: string, value: unknown): Promise<{ cover?: string | null }> {
   if (value === undefined) return {};
   if (value === null) return { cover: null };
   const [storageId] = (await media(ctx, owner, [value])) ?? [];

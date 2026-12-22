@@ -49,6 +49,6 @@ convex() { (cd .. && bunx convex run ${target[@]+"${target[@]}"} "$@") | tail -n
 
 upload_url=$(convex desktopReleases:uploadUrl | tr -d '"')
 echo "Uploading $file ($(du -h "$file" | cut -f1)) for $platform…"
-storage_id=$(curl -fsS -X POST -H "Content-Type: application/octet-stream" --data-binary @"$file" "$upload_url" | sed -E 's/.*"storageId":"([^"]+)".*/\1/')
+storage_id=$(curl -fsS -X POST -H "Content-Type: application/octet-stream" -H "x-sha256: $file_sha" --data-binary @"$file" "$upload_url" | sed -E 's/.*"storageId":"([^"]+)".*/\1/')
 convex desktopReleases:publish "{\"platform\":\"$platform\",\"version\":\"$version\",\"storageId\":\"$storage_id\",\"fileSha256\":\"$file_sha\",\"programSha256\":\"$program_sha\"}" >/dev/null
 echo "Published $version for $platform. Installed apps will offer the update within six hours, or right away when opened."

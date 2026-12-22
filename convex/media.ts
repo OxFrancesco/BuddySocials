@@ -4,7 +4,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
-import { CLEANUP_DAYS, DEFAULT_CLEANUP_DAYS, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, mediaKindOf, type DraftMediaKind } from "../shared/drafts";
+import { dropFile, fileUrl, mediaBase, mediaSecret } from "./lib/fileStore";
+import { CLEANUP_DAYS, DEFAULT_CLEANUP_DAYS, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, mediaKindOf } from "../shared/drafts";
+import { FILE_PREFIX, readReceipt, uploadUrl, type StoredFile } from "../shared/files";
 
 /**
  * Every file uploaded for a draft has a row here. A file is "unused" while no draft
@@ -15,12 +17,8 @@ import { CLEANUP_DAYS, DEFAULT_CLEANUP_DAYS, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, m
 
 const DAY_MS = 86_400_000;
 const BATCH = 100;
-/**
- * A file nobody has claimed can only be claimed this soon after it was stored. Upload URLs last an
- * hour, so a real upload is claimed well within it; older unclaimed files (desktop builds, media
- * from before uploads were tracked) can't be taken over, or deleted, by someone who learns their ID.
- */
-const CLAIM_WINDOW_MS = 6 * 60 * 60_000;
+/** An upload link lasts an hour. A file nobody claimed by then was abandoned, and goes after a day. */
+const CLAIM_WINDOW_MS = DAY_MS;
 
 /** Days an unused file is kept, or null when the owner cleans up by hand. */
 export async function cleanupDays(ctx: QueryCtx, owner: string): Promise<number | null> {
@@ -35,7 +33,7 @@ function unusedFields(now: number, days: number | null) {
   return { draftId: undefined, unusedSince: now, expiresAt: days === null ? undefined : now + days * DAY_MS };
 }
 
-export async function uploadFor(ctx: QueryCtx, storageId: Id<"_storage">): Promise<Doc<"uploads"> | null> {
+export async function uploadFor(ctx: QueryCtx, storageId: string): Promise<Doc<"uploads"> | null> {
   return await ctx.db
     .query("uploads")
     .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
@@ -67,67 +65,79 @@ export async function release(ctx: MutationCtx, owner: string, item: Doc<"drafts
 }
 
 /** Deletes a file and its row. */
-export async function discard(ctx: MutationCtx, storageId: Id<"_storage">) {
+export async function discard(ctx: MutationCtx, storageId: string) {
   const upload = await uploadFor(ctx, storageId);
   if (upload !== null) await ctx.db.delete("uploads", upload._id);
-  if ((await ctx.db.system.get("_storage", storageId)) !== null) await ctx.storage.delete(storageId);
+  await dropFile(ctx, storageId);
+}
+
+/** Where to send one file, for the next hour. */
+export async function newUpload(ctx: MutationCtx, owner: string): Promise<string> {
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const now = Date.now();
+  await ctx.db.insert("pendingUploads", { owner, storageId: `${FILE_PREFIX}${key}`, expiresAt: now + CLAIM_WINDOW_MS });
+  return await uploadUrl(mediaBase(), mediaSecret(), key, now);
+}
+
+/** What the Worker says arrived on a link this owner was given, or null. Each upload is claimed once. */
+export async function claimUpload(ctx: MutationCtx, owner: string, receipt: string): Promise<StoredFile | null> {
+  const file = await readReceipt(mediaSecret(), receipt);
+  if (file === null) return null;
+  const pending = await ctx.db
+    .query("pendingUploads")
+    .withIndex("by_storageId", (q) => q.eq("storageId", file.storageId))
+    .unique();
+  if (pending === null || pending.owner !== owner) return null;
+  await ctx.db.delete("pendingUploads", pending._id);
+  return file;
 }
 
 /**
  * Registers a file that was just uploaded and returns what the server knows about it.
- * Its type and size come from storage, so a draft never holds numbers a client made up.
+ * Its type and size come from the Worker's signed receipt, so a draft never holds numbers a client made up.
  */
-async function attachFor(ctx: MutationCtx, owner: string, args: { storageId: Id<"_storage">; filename?: string }) {
-  const existing = await uploadFor(ctx, args.storageId);
-  if (existing !== null && existing.owner !== owner) throw new Error("File not found.");
-  const file = await ctx.db.system.get("_storage", args.storageId);
-  if (file === null) throw new Error("File not found.");
-  if (existing === null) {
-    if (Date.now() - file._creationTime > CLAIM_WINDOW_MS) throw new Error("File not found.");
-    const releases = await ctx.db.query("desktopReleases").take(100);
-    if (releases.some((release) => release.storageId === args.storageId)) throw new Error("File not found.");
-  }
-  const kind: DraftMediaKind | null = mediaKindOf(file.contentType ?? "");
-  const tooBig = kind === "image" ? file.size > MAX_IMAGE_BYTES : file.size > MAX_VIDEO_BYTES;
-  if (existing === null && (kind === null || tooBig)) {
-    await ctx.storage.delete(args.storageId);
+async function attachFor(ctx: MutationCtx, owner: string, args: { storageId: string; filename?: string }) {
+  let upload = await uploadFor(ctx, args.storageId.split("~")[0]!);
+  if (upload !== null && upload.owner !== owner) throw new Error("File not found.");
+  if (upload === null) {
+    const file = await claimUpload(ctx, owner, args.storageId);
+    if (file === null) throw new Error("File not found.");
+    const kind = mediaKindOf(file.mimeType);
+    // Throwing puts the claim back, so a refused file is deleted with the other unclaimed ones.
     if (kind === null) throw new Error("Only images and videos can be attached.");
-    throw new Error(kind === "image" ? "Images can be up to 20 MB." : "Videos can be up to 200 MB. Trim it or export it smaller.");
+    if (kind === "image" && file.byteSize > MAX_IMAGE_BYTES) throw new Error("Images can be up to 20 MB.");
+    if (file.byteSize > MAX_VIDEO_BYTES) throw new Error("Videos can be up to 200 MB. Trim it or export it smaller.");
+    const filename = args.filename?.trim().slice(0, 200) || undefined;
+    const uploadId = await ctx.db.insert("uploads", {
+      owner,
+      storageId: file.storageId,
+      kind,
+      mimeType: file.mimeType,
+      byteSize: file.byteSize,
+      ...(filename ? { filename } : {}),
+      ...unusedFields(Date.now(), await cleanupDays(ctx, owner)),
+    });
+    upload = (await ctx.db.get("uploads", uploadId))!;
   }
-  const filename = args.filename?.trim().slice(0, 200) || undefined;
-  const upload =
-    existing ??
-    (await ctx.db.get(
-      "uploads",
-      await ctx.db.insert("uploads", {
-        owner,
-        storageId: args.storageId,
-        kind: kind!,
-        mimeType: file.contentType!,
-        byteSize: file.size,
-        ...(filename ? { filename } : {}),
-        ...unusedFields(Date.now(), await cleanupDays(ctx, owner)),
-      }),
-    ))!;
   return {
     storageId: upload.storageId,
     kind: upload.kind,
     mimeType: upload.mimeType,
     byteSize: upload.byteSize,
     filename: upload.filename ?? null,
-    url: await ctx.storage.getUrl(upload.storageId),
+    url: await fileUrl(ctx, upload.storageId),
   };
 }
 
 export const attach = mutation({
-  args: { storageId: v.id("_storage"), filename: v.optional(v.string()) },
+  args: { storageId: v.string(), filename: v.optional(v.string()) },
   handler: async (ctx, args) => attachFor(ctx, await requireOwner(ctx), args),
 });
 
 // The MCP server has already verified who is calling, so these take the owner directly.
 
 export const attachInternal = internalMutation({
-  args: { owner: v.string(), storageId: v.id("_storage"), filename: v.optional(v.string()) },
+  args: { owner: v.string(), storageId: v.string(), filename: v.optional(v.string()) },
   handler: async (ctx, { owner, ...args }) => attachFor(ctx, owner, args),
 });
 
@@ -135,7 +145,7 @@ export const uploadUrlInternal = internalMutation({
   args: { owner: v.string() },
   handler: async (ctx, args) => {
     await enforceRateLimit(ctx, "uploadUrl", args.owner);
-    return await ctx.storage.generateUploadUrl();
+    return await newUpload(ctx, args.owner);
   },
 });
 
@@ -201,7 +211,7 @@ export const cleanupNow = mutation({
   },
 });
 
-/** Runs hourly: deletes every unused file whose time is up, in batches. */
+/** Runs hourly: deletes every unused file whose time is up and every upload nobody claimed, in batches. */
 export const sweep = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -214,7 +224,15 @@ export const sweep = internalMutation({
       if (upload.draftId === undefined) await discard(ctx, upload.storageId);
       else await ctx.db.patch("uploads", upload._id, { expiresAt: undefined, unusedSince: undefined });
     }
-    if (due.length === BATCH) {
+    const abandoned = await ctx.db
+      .query("pendingUploads")
+      .withIndex("by_expiresAt", (q) => q.lt("expiresAt", Date.now()))
+      .take(BATCH);
+    for (const pending of abandoned) {
+      await ctx.db.delete("pendingUploads", pending._id);
+      await dropFile(ctx, pending.storageId);
+    }
+    if (due.length === BATCH || abandoned.length === BATCH) {
       await ctx.scheduler.runAfter(0, internal.media.sweep, {});
     }
     return null;

@@ -418,6 +418,29 @@ fn check_update(out: Out) {
     });
 }
 
+/// Cloudflare refuses request bodies over 100 MB, so anything larger goes up in parts of one size. Same as shared/files.ts.
+const SINGLE_UPLOAD_BYTES: u64 = 95_000_000;
+const PART_BYTES: u64 = 32 * 1024 * 1024;
+
+async fn answer(request: reqwest::RequestBuilder) -> anyhow::Result<Json> {
+    Ok(request.send().await?.error_for_status()?.json().await?)
+}
+
+async fn send_parts(mut file: tokio::fs::File, target: &str, mime: &str, length: u64) -> anyhow::Result<Json> {
+    use tokio::io::AsyncReadExt;
+    let client = reqwest::Client::new();
+    let started = answer(client.post(format!("{target}&step=start")).header(reqwest::header::CONTENT_TYPE, mime).body("")).await?;
+    let id = started["uploadId"].as_str().ok_or_else(|| anyhow::anyhow!("no upload ID"))?;
+    let mut parts = Vec::new();
+    for part in 1..=length.div_ceil(PART_BYTES) {
+        let mut bytes = Vec::with_capacity(PART_BYTES as usize);
+        (&mut file).take(PART_BYTES).read_to_end(&mut bytes).await?;
+        parts.push(answer(client.put(target).query(&[("uploadId", id), ("part", &part.to_string())]).body(bytes)).await?);
+    }
+    let finish = client.post(target).query(&[("uploadId", id), ("step", "finish")]);
+    answer(finish.header(reqwest::header::CONTENT_TYPE, "application/json").body(serde_json::json!({ "parts": parts }).to_string())).await
+}
+
 /// Uploads a file in three steps: ask where, send the bytes, tell the server it arrived.
 pub async fn upload(client: &mut ConvexClient, path: &Path, mime: &str, name: &str) -> Result<Json, String> {
     let failed = || "The upload didn't go through. Try again.".to_string();
@@ -428,19 +451,14 @@ pub async fn upload(client: &mut ConvexClient, path: &Path, mime: &str, name: &s
     };
     let file = tokio::fs::File::open(path).await.map_err(|_| "That file could not be read.".to_string())?;
     let length = file.metadata().await.map_err(|_| failed())?.len();
-    // Streamed from disk, so a large video never sits in memory whole.
-    let response = reqwest::Client::new()
-        .post(target)
-        .header(reqwest::header::CONTENT_TYPE, mime)
-        .header(reqwest::header::CONTENT_LENGTH, length)
-        .body(reqwest::Body::from(file))
-        .send()
-        .await
-        .map_err(|_| failed())?;
-    if !response.status().is_success() {
-        return Err(failed());
+    let stored = if length > SINGLE_UPLOAD_BYTES {
+        send_parts(file, &target, mime, length).await
+    } else {
+        // Streamed from disk, so a large video never sits in memory whole.
+        let request = reqwest::Client::new().post(target).header(reqwest::header::CONTENT_LENGTH, length);
+        answer(request.header(reqwest::header::CONTENT_TYPE, mime).body(reqwest::Body::from(file))).await
     }
-    let stored: Json = response.json().await.map_err(|_| failed())?;
+    .map_err(|_| failed())?;
     let Some(storage_id) = stored["storageId"].as_str() else { return Err(failed()) };
     let args = serde_json::json!({ "storageId": storage_id, "filename": name });
     match client.mutation("media:attach", args_of(&args.to_string())).await {

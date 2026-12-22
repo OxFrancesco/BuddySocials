@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, type MutationCtx } from "./_generated/server";
 import { requireOwner } from "./lib/owner";
+import { discard } from "./media";
 
 /** Which BuddySocials platforms each Meta app signs requests for. */
 const META_PLATFORMS: Record<MetaSource, readonly string[]> = {
@@ -152,15 +153,6 @@ async function deletePost(ctx: MutationCtx, postId: Id<"posts">) {
   if (snapshots.length < 100) await ctx.db.delete("posts", postId);
 }
 
-async function deleteFile(ctx: MutationCtx, storageId: Id<"_storage">) {
-  const upload = await ctx.db
-    .query("uploads")
-    .withIndex("by_storageId", (q) => q.eq("storageId", storageId))
-    .first();
-  if (upload !== null) await ctx.db.delete("uploads", upload._id);
-  if ((await ctx.db.system.get("_storage", storageId)) !== null) await ctx.storage.delete(storageId);
-}
-
 /** Purges the listed accounts one batch at a time, then marks the deletion request done. */
 export const purgeAccounts = internalMutation({
   args: { accountIds: v.array(v.id("accounts")), requestId: v.optional(v.id("deletionRequests")) },
@@ -261,8 +253,8 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
         .take(100);
       for (const delivery of deliveries) await ctx.db.delete("draftDeliveries", delivery._id);
       if (deliveries.length === 100) return true;
-      for (const item of draft.media) await deleteFile(ctx, item.storageId);
-      if (draft.cover) await deleteFile(ctx, draft.cover.storageId);
+      for (const item of draft.media) await discard(ctx, item.storageId);
+      if (draft.cover) await discard(ctx, draft.cover.storageId);
       await ctx.db.delete("drafts", draft._id);
     }
     return drafts.length > 0;
@@ -272,7 +264,7 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
       .query("uploads")
       .withIndex("by_owner_and_unusedSince", (q) => q.eq("owner", owner))
       .take(100);
-    for (const upload of uploads) await deleteFile(ctx, upload.storageId);
+    for (const upload of uploads) await discard(ctx, upload.storageId);
     return uploads.length > 0;
   },
   async (ctx, owner) => {

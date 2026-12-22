@@ -1,6 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { MEDIA_RULES } from "@shared/drafts";
+import { PART_BYTES, SINGLE_UPLOAD_BYTES } from "@shared/files";
 
 /** A JPEG on this phone with its real pixel size, orientation already applied. */
 export type LocalImage = { uri: string; width: number; height: number };
@@ -87,20 +88,56 @@ export async function downloadImage(url: string, name: string): Promise<string> 
   return file.uri;
 }
 
+/** Sends one file, or one part of it, and returns the JSON the storage answered. */
+async function send(file: File, method: "POST" | "PUT", url: string, mimeType: string, onBytes?: (sent: number) => void): Promise<Record<string, unknown>> {
+  const result = await file.upload(url, {
+    httpMethod: method,
+    headers: { "Content-Type": mimeType },
+    mimeType,
+    onProgress: onBytes ? ({ bytesSent }) => onBytes(bytesSent) : undefined,
+  });
+  if (result.status < 200 || result.status >= 300) throw new Error("Upload failed");
+  return JSON.parse(result.body) as Record<string, unknown>;
+}
+
+async function step(url: string, contentType: string, body?: string): Promise<Record<string, unknown>> {
+  const response = await fetch(url, { method: "POST", headers: { "Content-Type": contentType }, ...(body ? { body } : {}) });
+  if (!response.ok) throw new Error("Upload failed");
+  return (await response.json()) as Record<string, unknown>;
+}
+
+/** Sends a file too large for one request in parts, copying one part at a time out of it. */
+async function sendParts(file: File, url: string, mimeType: string, onBytes?: (sent: number) => void): Promise<Record<string, unknown>> {
+  const upload = `${url}&uploadId=${encodeURIComponent(String((await step(`${url}&step=start`, mimeType))["uploadId"]))}`;
+  const parts: unknown[] = [];
+  const handle = file.open();
+  const piece = new File(Paths.cache, `upload-part-${Date.now()}`);
+  try {
+    for (let from = 0; from < file.size; from += PART_BYTES) {
+      handle.offset = from;
+      piece.create({ overwrite: true });
+      piece.write(await handle.readBytes(PART_BYTES));
+      parts.push(await send(piece, "PUT", `${upload}&part=${parts.length + 1}`, mimeType, (sent) => onBytes?.(from + sent)));
+    }
+  } finally {
+    handle.close();
+    if (piece.exists) piece.delete();
+  }
+  return await step(`${upload}&step=finish`, "application/json", JSON.stringify({ parts }));
+}
+
 /**
  * Sends a file to an upload URL straight from disk, so a large video never sits in
  * JS memory. `onProgress` gets a fraction from 0 to 1.
  */
 export async function uploadFile(uri: string, mimeType: string, uploadUrl: string, onProgress?: (fraction: number) => void): Promise<string> {
-  const result = await new File(uri).upload(uploadUrl, {
-    httpMethod: "POST",
-    headers: { "Content-Type": mimeType },
-    mimeType,
-    onProgress: onProgress ? ({ bytesSent, totalBytes }) => onProgress(totalBytes > 0 ? Math.min(1, bytesSent / totalBytes) : 0) : undefined,
-  });
-  if (result.status < 200 || result.status >= 300) throw new Error("Upload failed");
-  const { storageId } = JSON.parse(result.body) as { storageId?: string };
-  if (!storageId) throw new Error("Upload failed");
+  const file = new File(uri);
+  const onBytes = onProgress ? (sent: number) => onProgress(file.size > 0 ? Math.min(1, sent / file.size) : 0) : undefined;
+  const { storageId } =
+    file.size > SINGLE_UPLOAD_BYTES
+      ? await sendParts(file, uploadUrl, mimeType, onBytes)
+      : await send(file, "POST", uploadUrl, mimeType, onBytes);
+  if (typeof storageId !== "string" || !storageId) throw new Error("Upload failed");
   return storageId;
 }
 

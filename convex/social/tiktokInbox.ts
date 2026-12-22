@@ -4,6 +4,8 @@
  * file upload is done here: https://developers.tiktok.com/doc/content-posting-api-reference-upload-video
  */
 
+import type { SendRange } from "../lib/fileStore";
+
 const API = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/";
 const MiB = 1024 * 1024;
 /** TikTok takes a video of up to 64 MB in one piece; larger ones go in 5 to 64 MB chunks, the last holding the rest. */
@@ -39,15 +41,15 @@ function refusal(code: string, message: string): Error {
 }
 
 /** Uploads the video and returns TikTok's publish ID, which says how the upload is going. */
-export async function sendToTikTokInbox(video: Blob, mimeType: string, accessToken: string): Promise<string> {
-  const chunks = tiktokChunks(video.size);
+export async function sendToTikTokInbox(send: SendRange, byteSize: number, mimeType: string, accessToken: string): Promise<string> {
+  const chunks = tiktokChunks(byteSize);
   const init = await fetch(API, {
     method: "POST",
     headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json; charset=UTF-8" },
     body: JSON.stringify({
       source_info: {
         source: "FILE_UPLOAD",
-        video_size: video.size,
+        video_size: byteSize,
         chunk_size: chunks[0]!.end - chunks[0]!.start,
         total_chunk_count: chunks.length,
       },
@@ -68,15 +70,8 @@ export async function sendToTikTokInbox(video: Blob, mimeType: string, accessTok
     throw new Error("TikTok gave an upload link outside its own servers, so the video wasn't sent.");
   }
   for (const { start, end } of chunks) {
-    const response = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: {
-        "content-type": mimeType,
-        "content-range": `bytes ${start}-${end - 1}/${video.size}`,
-      },
-      body: await video.slice(start, end).arrayBuffer(),
-    });
-    if (!response.ok) throw new Error(`TikTok stopped the upload part way (HTTP ${response.status}). Publish again.`);
+    const { status } = await send({ start, end }, uploadUrl, { "content-type": mimeType, "content-range": `bytes ${start}-${end - 1}/${byteSize}` });
+    if (status < 200 || status >= 300) throw new Error(`TikTok stopped the upload part way (HTTP ${status}). Publish again.`);
   }
   return publishId;
 }

@@ -4,7 +4,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
-import { discard, hold, release, uploadFor } from "./media";
+import { fileUrl } from "./lib/fileStore";
+import { discard, hold, newUpload, release, uploadFor } from "./media";
 import {
   accountIssues,
   COVER_TYPE,
@@ -20,7 +21,7 @@ import {
 import { isPlatform } from "../shared/platforms";
 
 const mediaValidator = v.object({
-  storageId: v.id("_storage"),
+  storageId: v.string(),
   kind: v.union(v.literal("image"), v.literal("video")),
   mimeType: v.string(),
   byteSize: v.number(),
@@ -43,7 +44,7 @@ const saveArgs = {
   accountIds: v.array(v.id("accounts")),
   media: v.optional(v.array(mediaValidator)),
   /** An uploaded JPEG to show before the video plays. Null takes the cover off; omit it to leave the cover as it is. */
-  cover: v.optional(v.union(v.null(), v.id("_storage"))),
+  cover: v.optional(v.union(v.null(), v.string())),
   /** Optional linked Claude Code Studio session ID. */
   claudeSessionId: v.optional(v.union(v.null(), v.string())),
 };
@@ -105,9 +106,9 @@ async function hydrateDraft(ctx: QueryCtx, draft: Doc<"drafts">, accounts: Doc<"
     platformText: draft.platformText ?? {},
     youtubeVisibility: draft.youtubeVisibility ?? YOUTUBE_VISIBILITY,
     media: await Promise.all(
-      draft.media.map(async (item) => ({ ...item, filename: item.filename ?? null, url: await ctx.storage.getUrl(item.storageId) })),
+      draft.media.map(async (item) => ({ ...item, filename: item.filename ?? null, url: await fileUrl(ctx, item.storageId) })),
     ),
-    cover: draft.cover ? { storageId: draft.cover.storageId, url: await ctx.storage.getUrl(draft.cover.storageId) } : null,
+    cover: draft.cover ? { storageId: draft.cover.storageId, url: await fileUrl(ctx, draft.cover.storageId) } : null,
     targets,
     status: statusOf(targets.length, deliveries, draft.scheduledFor, now),
     scheduledFor: draft.scheduledFor ?? null,
@@ -162,7 +163,7 @@ async function saveFor(
     youtubeVisibility?: YoutubeVisibility | null;
     accountIds: Id<"accounts">[];
     media?: Doc<"drafts">["media"];
-    cover?: Id<"_storage"> | null;
+    cover?: string | null;
     claudeSessionId?: string | null;
   },
 ): Promise<Id<"drafts">> {
@@ -415,12 +416,13 @@ export const cancelSchedule = mutation({
   },
 });
 
-/** Where a client uploads an image before saving it on a draft. Valid for one hour. */
+/** Where a client uploads a file before saving it on a draft. Valid for one hour. */
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
-    await enforceRateLimit(ctx, "uploadUrl", await requireOwner(ctx));
-    return await ctx.storage.generateUploadUrl();
+    const owner = await requireOwner(ctx);
+    await enforceRateLimit(ctx, "uploadUrl", owner);
+    return await newUpload(ctx, owner);
   },
 });
 
@@ -454,7 +456,7 @@ export const saveInternal = internalMutation({
     platformText: saveArgs.platformText,
     youtubeVisibility: saveArgs.youtubeVisibility,
     accountIds: saveArgs.accountIds,
-    mediaIds: v.optional(v.array(v.id("_storage"))),
+    mediaIds: v.optional(v.array(v.string())),
     cover: saveArgs.cover,
     claudeSessionId: saveArgs.claudeSessionId,
   },

@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
+import { storeBytes } from "./lib/fileStore";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, mediaKindOf } from "../shared/drafts";
 
@@ -104,7 +105,8 @@ export const fromUrl = internalAction({
       }
       chunks.push(value);
     }
-    const storageId = await ctx.storage.store(new Blob(chunks as BlobPart[], { type: mimeType }));
+    const uploadUrl: string = await ctx.runMutation(internal.media.uploadUrlInternal, { owner: args.owner });
+    const storageId = await storeBytes(uploadUrl, new Uint8Array(Buffer.concat(chunks)), mimeType);
     const filename = args.filename ?? decodeURIComponent(url.pathname.split("/").pop() ?? "") ?? undefined;
     return await ctx.runMutation(internal.media.attachInternal, { owner: args.owner, storageId, ...(filename ? { filename } : {}) });
   },

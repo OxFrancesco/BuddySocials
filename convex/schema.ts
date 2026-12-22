@@ -201,7 +201,7 @@ export default defineSchema({
     youtubeVisibility: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
     media: v.array(
       v.object({
-        storageId: v.id("_storage"),
+        storageId: v.string(),
         kind: v.union(v.literal("image"), v.literal("video")),
         mimeType: v.string(),
         byteSize: v.number(),
@@ -209,7 +209,7 @@ export default defineSchema({
       }),
     ),
     /** The picture shown before the video plays, where the platform takes one. */
-    cover: v.optional(v.object({ storageId: v.id("_storage"), mimeType: v.string(), byteSize: v.number() })),
+    cover: v.optional(v.object({ storageId: v.string(), mimeType: v.string(), byteSize: v.number() })),
     /** The accounts this draft goes to. */
     accountIds: v.array(v.id("accounts")),
     /** UTC ms when the draft is scheduled to publish automatically. */
@@ -224,7 +224,7 @@ export default defineSchema({
   /** Every file uploaded for a draft. `unusedSince` is set while no draft holds it; `expiresAt` is when cleanup deletes it. */
   uploads: defineTable({
     owner: v.string(),
-    storageId: v.id("_storage"),
+    storageId: v.string(),
     kind: v.union(v.literal("image"), v.literal("video")),
     mimeType: v.string(),
     byteSize: v.number(),
@@ -235,6 +235,15 @@ export default defineSchema({
   })
     .index("by_storageId", ["storageId"])
     .index("by_owner_and_unusedSince", ["owner", "unusedSince"])
+    .index("by_expiresAt", ["expiresAt"]),
+
+  /** Upload links that were handed out. A file that arrives and is never claimed is deleted after `expiresAt`. */
+  pendingUploads: defineTable({
+    owner: v.string(),
+    storageId: v.string(),
+    expiresAt: v.number(),
+  })
+    .index("by_storageId", ["storageId"])
     .index("by_expiresAt", ["expiresAt"]),
 
   /** Per-owner choices. `cleanupAfterDays` is null when unused uploads are only deleted by hand. */
@@ -298,7 +307,7 @@ export default defineSchema({
     platform: v.string(),
     version: v.string(),
     /** The file to download: the program itself on Linux, a .tar.gz of the app bundle on macOS. */
-    storageId: v.id("_storage"),
+    storageId: v.string(),
     byteSize: v.number(),
     /** SHA-256 of the downloaded file, and of the program inside it. An app whose own program differs is out of date. */
     fileSha256: v.string(),
