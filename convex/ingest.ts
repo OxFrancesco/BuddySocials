@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { platformValidator, postCountersValidator } from "./validators";
+import { asDayCounters, dayGrowth, mergeReading } from "./lib/postCounters";
 import { postViews, type PostCounters } from "../shared/metrics";
 import { addDays, dayKey } from "../shared/format";
 
@@ -72,28 +73,6 @@ async function addToDay(ctx: MutationCtx, account: Doc<"accounts">, day: string,
     saves: row.saves + delta.saves,
     followers: row.followers + delta.followers,
   });
-}
-
-function asDayCounters(counters: PostCounters): Counters {
-  return {
-    views: postViews(counters) ?? 0,
-    likes: counters.likes ?? 0,
-    comments: counters.comments ?? 0,
-    shares: counters.shares ?? 0,
-    saves: counters.saves ?? 0,
-    followers: 0,
-  };
-}
-
-function minus(a: Counters, b: Counters): Counters {
-  return {
-    views: Math.max(0, a.views - b.views),
-    likes: Math.max(0, a.likes - b.likes),
-    comments: Math.max(0, a.comments - b.comments),
-    shares: Math.max(0, a.shares - b.shares),
-    saves: Math.max(0, a.saves - b.saves),
-    followers: 0,
-  };
 }
 
 function sameRecord(a: Record<string, unknown>, b: Record<string, unknown>) {
@@ -193,14 +172,9 @@ export const posts = internalMutation({
           id: existing.platformPostId,
           ...(existing.counters.comments !== undefined ? { comments: existing.counters.comments } : {}),
         });
-        // A platform sometimes leaves a counter out of one read. Keeping the stored value stops
-        // the next read from counting the whole lifetime total as today's growth.
-        const counters = { ...existing.counters, ...input.counters };
+        const { counters, native } = mergeReading(existing, input);
         mergedCounters = counters;
-        if (args.deltaDaily) {
-          accumulateDay(today, minus(asDayCounters(counters), asDayCounters(existing.counters)));
-        }
-        const native = { ...existing.native, ...input.native };
+        if (args.deltaDaily) accumulateDay(today, dayGrowth(existing.counters, counters));
         // Instagram and TikTok rotate signed CDN thumbnail query params on every request; avoid
         // rewriting unchanged posts (and flickering mobile thumbnails) unless other fields moved
         // or the stored URL is old enough to refresh.
