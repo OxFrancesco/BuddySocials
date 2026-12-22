@@ -60,10 +60,13 @@ export const linkMetaUser = internalMutation({
 export const unlinkedInstagram = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const accounts = await ctx.db.query("accounts").take(500);
+    const accounts = await ctx.db
+      .query("accounts")
+      .withIndex("by_platform", (q) => q.eq("platform", "instagram"))
+      .take(500);
     const out: { accountId: Id<"accounts">; sealed: { iv: string; ciphertext: string } }[] = [];
     for (const account of accounts) {
-      if (account.platform !== "instagram" || account.source !== "direct" || account.status === "reconnect") continue;
+      if (account.source !== "direct" || account.status === "reconnect") continue;
       const link = await ctx.db
         .query("metaUsers")
         .withIndex("by_account", (q) => q.eq("accountId", account._id))
@@ -118,6 +121,12 @@ async function purgeAccountBatch(ctx: MutationCtx, accountId: Id<"accounts">): P
     .take(20);
   for (const post of posts) await deletePost(ctx, post._id);
   if (posts.length > 0) return true;
+
+  const digests = await ctx.db
+    .query("postDigests")
+    .withIndex("by_account", (q) => q.eq("accountId", accountId))
+    .take(5);
+  for (const row of digests) await ctx.db.delete("postDigests", row._id);
 
   const links = await ctx.db
     .query("metaUsers")

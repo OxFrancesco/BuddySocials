@@ -185,6 +185,7 @@ export const storeConnection = internalMutation({
     if (credential === null) await ctx.db.insert("credentials", { accountId, ...fields });
     else await ctx.db.replace("credentials", credential._id, { accountId, ...fields });
     await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId, backfill: true, syncStartedAt });
+    if (args.platform === "instagram") await ctx.scheduler.runAfter(0, internal.complianceNode.linkInstagramAccounts, {});
     return { accountId, existing: match !== undefined };
   },
 });

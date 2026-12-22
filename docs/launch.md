@@ -64,8 +64,8 @@ Two running costs to decide on first:
 - **X** charges the app $0.005 for each post it reads, once per post per day. Someone with 50 or more
   posts costs about $7.50 a month. X is off in production: its keys were removed on 22 December 2026.
   To bring it back, set `X_CLIENT_ID` and `X_CLIENT_SECRET` there again; they are still on dev.
-- **YouTube** shares 10,000 quota units a day across every user. At one sync every 15 minutes that is
-  likely a few dozen channels. More needs the YouTube audit and quota form.
+- **YouTube** shares 10,000 quota units a day across every user. At one sync an hour that is
+  likely a hundred or more channels in use. More needs the YouTube audit and quota form.
 
 ## TikTok comments and insights
 

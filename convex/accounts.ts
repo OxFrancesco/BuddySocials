@@ -20,10 +20,16 @@ const MINUTE = 60_000;
 /** An action can die without reporting back (timeout, redeploy). After this long its claim is void. */
 export const SYNC_STALE_MS = 2 * MINUTE;
 
-/** Cooldowns for automatic sync when the user opens or returns to the app. */
-const OPEN_SYNC_COOLDOWN_MS = 60_000;
+/** Cooldowns for automatic sync when the user opens or returns to the app. The app asks every 3 minutes. */
+const OPEN_SYNC_COOLDOWN_MS = 5 * MINUTE;
 const OPEN_SYNC_X_COOLDOWN_MS = 10 * MINUTE;
 const OPEN_SYNC_ERROR_COOLDOWN_MS = 2 * MINUTE;
+
+/** Background sync: hourly while the owner uses the app, once a day after a week away. Opening it syncs at once. */
+const BACKGROUND_SYNC_MS = 55 * MINUTE;
+const BACKGROUND_SYNC_X_MS = 120 * MINUTE;
+const AWAY_AFTER_MS = 7 * 24 * 60 * MINUTE;
+const AWAY_SYNC_MS = 24 * 60 * MINUTE - 5 * MINUTE;
 
 /** Transient errors auto-retry after 45s, then 3m, before falling back to the periodic schedule. */
 const RETRY_DELAYS_MS = [45_000, 3 * MINUTE] as const;
@@ -40,11 +46,11 @@ async function claimSync(
   ctx: MutationCtx,
   account: Doc<"accounts">,
   backfill: boolean,
-  options: { dmaRetry?: number; refreshComments?: boolean } = {},
+  options: { dmaRetry?: number; refreshComments?: boolean; opened?: boolean } = {},
 ): Promise<boolean> {
   const now = Date.now();
   if (isSyncRunning(account, now)) return false;
-  await ctx.db.patch("accounts", account._id, { status: "syncing", syncStartedAt: now });
+  await ctx.db.patch("accounts", account._id, { status: "syncing", syncStartedAt: now, ...(options.opened ? { openedAt: now } : {}) });
   await ctx.scheduler.runAfter(0, internal.sync.syncAccount, {
     accountId: account._id,
     backfill,
@@ -166,7 +172,7 @@ export const syncNow = mutation({
     await enforceRateLimit(ctx, "sync", owner);
     let started = 0;
     for (const account of claimable) {
-      if (await claimSync(ctx, account, false, { refreshComments: true })) started += 1;
+      if (await claimSync(ctx, account, false, { refreshComments: true, opened: true })) started += 1;
     }
     return { started, alreadySyncing };
   },
@@ -207,11 +213,23 @@ export const syncOnOpen = mutation({
     if (!(await tryRateLimit(ctx, "syncOnOpen", owner))) return { started: 0, alreadySyncing };
     let started = 0;
     for (const account of due) {
-      if (await claimSync(ctx, account, false)) started += 1;
+      if (await claimSync(ctx, account, false, { opened: true })) started += 1;
     }
     return { started, alreadySyncing };
   },
 });
+
+/** How long after its last attempt an account is due for a background sync. */
+export function backgroundWait(account: Doc<"accounts">, now: number): number {
+  const away = now - (account.openedAt ?? account._creationTime) >= AWAY_AFTER_MS;
+  const wait = away
+    ? AWAY_SYNC_MS
+    : account.platform === "x" && account.source === "direct"
+      ? BACKGROUND_SYNC_X_MS
+      : BACKGROUND_SYNC_MS;
+  // A failing account retries sooner than its next sync, unless nobody is looking at it.
+  return account.status === "error" && !away ? errorBackoffMinutes(account.consecutiveErrors) * MINUTE : wait;
+}
 
 function errorBackoffMinutes(consecutiveErrors: number | undefined): number {
   const count = consecutiveErrors ?? 1;
@@ -221,9 +239,9 @@ function errorBackoffMinutes(consecutiveErrors: number | undefined): number {
 }
 
 /**
- * Runs every 15 minutes and syncs what is due. Normal accounts stay within ~15 minutes of live;
- * X is billed per read so it waits two hours in the background, and failing accounts back off
- * exponentially (15m -> 45m -> 3h).
+ * Runs every 30 minutes and syncs what is due: hourly while the owner uses the app, daily once they
+ * have been away for a week. X is billed per read so it waits two hours, and failing accounts back
+ * off (next run -> 45m -> 3h).
  */
 export const syncDue = internalMutation({
   // Walks every user's accounts a page at a time, so no account is skipped however many there are.
@@ -235,13 +253,7 @@ export const syncDue = internalMutation({
     for (const account of result.page) {
       if (account.status === "reconnect") continue;
       const last = Math.max(account.lastAttemptAt ?? 0, account.lastSyncedAt ?? 0);
-      const waitMinutes =
-        account.status === "error"
-          ? errorBackoffMinutes(account.consecutiveErrors)
-          : account.platform === "x" && account.source === "direct"
-            ? 120
-            : 14;
-      if (now - last < waitMinutes * MINUTE) continue;
+      if (now - last < backgroundWait(account, now)) continue;
       await claimSync(ctx, account, false);
     }
   },
@@ -292,6 +304,12 @@ async function deleteBatch(ctx: MutationCtx, accountId: Id<"accounts">): Promise
     if (snapshots.length < 100) await ctx.db.delete("posts", post._id);
   }
   if (posts.length > 0) return true;
+
+  const digests = await ctx.db
+    .query("postDigests")
+    .withIndex("by_account", (q) => q.eq("accountId", accountId))
+    .take(5);
+  for (const row of digests) await ctx.db.delete("postDigests", row._id);
 
   const credentials = await ctx.db
     .query("credentials")

@@ -45,8 +45,11 @@ export default defineSchema({
     tiktokBusinessConnected: v.optional(v.boolean()),
     /** When the slow-moving insights were last read. TikTok updates them about once a day. */
     insightsSyncedAt: v.optional(v.number()),
+    /** When the owner last had the app open or asked for a sync. Accounts nobody looks at sync once a day. */
+    openedAt: v.optional(v.number()),
   })
     .index("by_owner", ["owner"])
+    .index("by_platform", ["platform"])
     .index("by_owner_and_platform", ["owner", "platform"]),
 
   /** Encrypted platform tokens for direct accounts. Never returned to clients. */
@@ -83,6 +86,15 @@ export default defineSchema({
     .index("by_owner_and_publishedAt", ["owner", "publishedAt"])
     .index("by_owner_and_platform_and_publishedAt", ["owner", "platform", "publishedAt"])
     .index("by_account_and_platformPostId", ["accountId", "platformPostId"]),
+
+  /**
+   * One row per account: a hash of each post as last stored. A sync reads this instead of every post,
+   * and only sends the posts that moved. At most one entry per listed post, dropped after a week unseen.
+   */
+  postDigests: defineTable({
+    accountId: v.id("accounts"),
+    entries: v.array(v.object({ id: v.string(), hash: v.number(), at: v.number() })),
+  }).index("by_account", ["accountId"]),
 
   /** One row per sync per post, used for the growth curve on the post screen. */
   postSnapshots: defineTable({

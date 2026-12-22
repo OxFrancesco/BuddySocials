@@ -38,6 +38,7 @@ import {
   type BusinessVideo,
 } from "./social/tiktokBusiness";
 import { refreshIfNeeded } from "./social/oauth";
+import { needsStoring } from "./lib/postDigest";
 import { addDays, dayKey } from "../shared/format";
 import type { Platform } from "../shared/platforms";
 
@@ -480,7 +481,16 @@ export const syncAccount = internalAction({
       // Comment counts before this sync, read by the same mutation that stores the posts.
       const previousComments = new Map<string, number>();
       const existingPostIds = new Set<string>();
-      for (const batch of chunks(withMetrics, POST_CHUNK)) {
+      const digest = new Map((await ctx.runQuery(internal.ingest.digest, { accountId: account._id })).map((entry) => [entry.id, entry]));
+      const toStore = withMetrics.filter((post) => needsStoring(post, digest.get(post.platformPostId), now));
+      const storing = new Set(toStore);
+      for (const post of withMetrics) {
+        if (storing.has(post)) continue;
+        // Stored exactly like this already, so the count before this sync is the count now.
+        existingPostIds.add(post.platformPostId);
+        if (post.counters.comments !== undefined) previousComments.set(post.platformPostId, post.counters.comments);
+      }
+      for (const batch of chunks(toStore, POST_CHUNK)) {
         const previous = await ctx.runMutation(internal.ingest.posts, {
           accountId: account._id,
           takenAt: now,

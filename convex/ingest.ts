@@ -1,17 +1,11 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, type MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { platformValidator, postCountersValidator } from "./validators";
 import { asDayCounters, dayGrowth, mergeReading } from "./lib/postCounters";
+import { snapshotGap, THUMB_REFRESH_GAP, updateDigest, type DigestEntry } from "./lib/postDigest";
 import { postViews, type PostCounters } from "../shared/metrics";
 import { addDays, dayKey } from "../shared/format";
-
-const HOUR = 3_600_000;
-const SNAPSHOT_GAP_RECENT = 2 * HOUR;
-const SNAPSHOT_GAP_OLD = 24 * HOUR;
-const RECENT = 14 * 24 * HOUR;
-/** Refresh signed CDN thumbnail URLs periodically without rewriting unchanged posts on every sync. */
-const THUMB_REFRESH_GAP = 2 * HOUR;
 
 type Counters = { views: number; likes: number; comments: number; shares: number; saves: number; followers: number };
 
@@ -92,6 +86,19 @@ const postInput = v.object({
   native: v.record(v.string(), v.number()),
   /** Lifetime views at earlier instants, only sent on the first sync of a demo account. */
   history: v.optional(v.array(v.object({ at: v.number(), views: v.number() }))),
+});
+
+async function digestRow(ctx: QueryCtx, accountId: Id<"accounts">): Promise<Doc<"postDigests"> | null> {
+  return await ctx.db
+    .query("postDigests")
+    .withIndex("by_account", (q) => q.eq("accountId", accountId))
+    .unique();
+}
+
+/** What the last syncs stored for each post, so the next one can leave out the posts that didn't move. */
+export const digest = internalQuery({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, args): Promise<DigestEntry[]> => (await digestRow(ctx, args.accountId))?.entries ?? [],
 });
 
 /**
@@ -199,8 +206,7 @@ export const posts = internalMutation({
         }
       }
 
-      const gap = args.takenAt - input.publishedAt < RECENT ? SNAPSHOT_GAP_RECENT : SNAPSHOT_GAP_OLD;
-      if (last === null || args.takenAt - last.takenAt >= gap) {
+      if (last === null || args.takenAt - last.takenAt >= snapshotGap(input.publishedAt, args.takenAt)) {
         await ctx.db.insert("postSnapshots", {
           postId,
           takenAt: args.takenAt,
@@ -214,6 +220,12 @@ export const posts = internalMutation({
 
     for (const [day, delta] of dayDeltas) {
       await addToDay(ctx, account, day, delta);
+    }
+    if (args.posts.length > 0) {
+      const row = await digestRow(ctx, account._id);
+      const entries = updateDigest(row?.entries ?? [], args.posts, args.takenAt);
+      if (row === null) await ctx.db.insert("postDigests", { accountId: account._id, entries });
+      else await ctx.db.patch("postDigests", row._id, { entries });
     }
     return previousState;
   },

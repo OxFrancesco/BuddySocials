@@ -30,8 +30,8 @@ const goalFields = {
   endDay: v.string(),
 };
 
-/** Per-day totals for one goal's metric and platform, over [from, to]. */
-async function dailyValues(ctx: QueryCtx, goal: Doc<"goals">, from: string, to: string): Promise<Map<string, number>> {
+/** Per-day totals for one goal's metric and platform, over [from, to]. `stats` covers at least those days. */
+async function dailyValues(ctx: QueryCtx, goal: Doc<"goals">, from: string, to: string, stats: Doc<"dailyStats">[]): Promise<Map<string, number>> {
   const values = new Map<string, number>();
   if (goal.metric === "posts") {
     const start = Date.parse(`${from}T00:00:00.000Z`);
@@ -55,11 +55,8 @@ async function dailyValues(ctx: QueryCtx, goal: Doc<"goals">, from: string, to: 
     }
     return values;
   }
-  const rows = await ctx.db
-    .query("dailyStats")
-    .withIndex("by_owner_and_day", (q) => q.eq("owner", goal.owner).gte("day", from).lte("day", to))
-    .take(2000);
-  for (const row of rows) {
+  for (const row of stats) {
+    if (row.day < from || row.day > to) continue;
     if (goal.platform !== "all" && row.platform !== goal.platform) continue;
     values.set(row.day, (values.get(row.day) ?? 0) + metricValue(row, goal.metric));
   }
@@ -102,12 +99,11 @@ export async function loadGoals(ctx: QueryCtx, owner: string, today: string): Pr
     .query("goals")
     .withIndex("by_owner", (q) => q.eq("owner", owner))
     .take(50);
-  let hits = 0;
-  const views: GoalView[] = [];
-  for (const goal of goals) {
+  // Goals overlap, so their days are read once for all of them.
+  const plans = goals.map((goal) => {
     const window = currentWindow(goal, today);
     const created = new Date(goal.createdAt).toISOString().slice(0, 10);
-    // One read covers the current window and the streak lookback.
+    // The days cover the current window and the streak lookback.
     let from = window.start;
     const earlier: { start: string; end: string }[] = [];
     if (goal.repeat) {
@@ -118,7 +114,26 @@ export async function loadGoals(ctx: QueryCtx, owner: string, today: string): Pr
         previous = previousWindow(goal, previous.start);
       }
     }
-    const values = await dailyValues(ctx, goal, from, window.end < today ? window.end : today);
+    return { goal, window, earlier, from, to: window.end < today ? window.end : today };
+  });
+  const counted = plans.filter(({ goal, from, to }) => goal.metric !== "posts" && from <= to);
+  const stats =
+    counted.length === 0
+      ? []
+      : await ctx.db
+          .query("dailyStats")
+          .withIndex("by_owner_and_day", (q) =>
+            q
+              .eq("owner", owner)
+              .gte("day", counted.reduce((min, { from }) => (from < min ? from : min), counted[0]!.from))
+              .lte("day", counted.reduce((max, { to }) => (to > max ? to : max), counted[0]!.to)),
+          )
+          .take(8000);
+
+  let hits = 0;
+  const views: GoalView[] = [];
+  for (const { goal, window, earlier, from, to } of plans) {
+    const values = await dailyValues(ctx, goal, from, to, stats);
     const value = sumRange(values, window.start, window.end);
     const pace = goalPace(value, goal.target, window, today);
     let streak = 0;
