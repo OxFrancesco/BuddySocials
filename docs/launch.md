@@ -7,12 +7,29 @@ platform's own documentation on 22 December 2026.
 
 1. Keep the legal pages in `site/` current with `scripts/deploy-site.sh`. Reviewers open them.
 2. Submit TikTok, Meta and Google. They run in parallel and each takes days to weeks.
-3. Run `scripts/prod-setup.sh` to bring the production backend up to `main`.
+3. Keep the production backend on `main` with `bunx convex deploy`. Last done on 22 December 2026.
 4. Build with EAS and start the Play test.
 5. Turn each platform on in production as its approval arrives.
 
 A platform whose keys are missing from the production backend doesn't appear under Add account, so the
 app can launch with the approved ones and add the rest later.
+
+## Company details for the forms
+
+Every form asks for the company. Use TTFunnel, Inc. exactly as registered:
+
+| Field | Value |
+| --- | --- |
+| Legal name | TTFunnel, Inc. |
+| Type | Delaware C Corporation, incorporated 9 November 2026 |
+| Address | 2810 N Church St, STE 91613, Wilmington, DE 19802, United States |
+| Representative | Francesco Oddo |
+| Privacy contact | privacy@ttfunnel.ai |
+| App website | https://socials.buddytools.org |
+| Company website | https://ttfunnel.ai |
+
+The EIN, phone number and Delaware file number are in `COMPANY.md` in the TTFunnel repository. The
+business document to upload is the Certificate of Incorporation, from Stripe Atlas under Company.
 
 ## Platforms
 
@@ -30,7 +47,8 @@ app can launch with the approved ones and add the rest later.
 Two running costs to decide on first:
 
 - **X** charges the app $0.005 for each post it reads, once per post per day. Someone with 50 or more
-  posts costs about $7.50 a month. Leave `X_CLIENT_ID` unset in production unless the app is paid.
+  posts costs about $7.50 a month. `X_CLIENT_ID` is set in production
+  today, so remove it before launch unless the app is paid.
 - **YouTube** shares 10,000 quota units a day across every user. At one sync every 15 minutes that is
   likely a few dozen channels. More needs the YouTube audit and quota form.
 
@@ -105,7 +123,8 @@ and traffic sources, the inbox with a TikTok comment, and a reply being sent.
 - Data safety: collects name, email, user IDs, photos and videos, and app content; encrypted in transit;
   deletion at https://socials.buddytools.org/data-deletion.
 - A personal Play account created after 13 November 2023 must run a closed test with 12 testers for 14
-  days in a row before going public. Google states this rule for personal accounts.
+  days in a row before going public. Google states this rule for personal accounts. An organization
+  account for TTFunnel, Inc. needs a D-U-N-S number, which `COMPANY.md` doesn't list yet.
 
 ## iPhone
 
