@@ -49,6 +49,7 @@
     "@types/bun": "^1.4.4",
     "@types/node": "^26.6.5",
     "@types/react": "~19.3.0",
+    "convex-test": "^0.0.76",
     "typescript": "~6.0.3"
   },
   "scripts": {

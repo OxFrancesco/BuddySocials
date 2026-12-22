@@ -219,8 +219,13 @@ export const post = query({
       .withIndex("by_post_and_takenAt", (q) => q.eq("postId", post._id))
       .order("desc")
       .take(120);
+    const insights = await ctx.db
+      .query("postInsights")
+      .withIndex("by_post", (q) => q.eq("postId", post._id))
+      .unique();
     return {
       ...postSummary(post),
+      insights: insights === null ? null : { retention: insights.retention, sources: insights.sources, updatedAt: insights.updatedAt },
       native: post.native,
       handle: account?.handle ?? null,
       lastSyncedAt: post.lastSyncedAt,

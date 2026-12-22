@@ -62,18 +62,20 @@ export function useConnect() {
   async function connect(
     platform: Platform,
     intent: "add" | "reconnect",
-    options: { pages?: boolean; dma?: boolean; accountId?: Id<"accounts"> } = {},
+    options: { pages?: boolean; dma?: boolean; business?: boolean; accountId?: Id<"accounts"> } = {},
   ): Promise<boolean> {
     setBusy(platform);
     setNotice(null);
     const direct = (accounts ?? []).filter((account) => account.platform === platform && account.source === "direct").length;
     try {
       const url = await begin(
-        options.dma
-          ? { platform, dma: true, ...(options.accountId ? { accountId: options.accountId } : {}) }
-          : options.pages
-            ? { platform, pages: true }
-            : { platform, another: direct > (intent === "reconnect" ? 1 : 0) },
+        options.business
+          ? { platform, business: true, ...(options.accountId ? { accountId: options.accountId } : {}) }
+          : options.dma
+            ? { platform, dma: true, ...(options.accountId ? { accountId: options.accountId } : {}) }
+            : options.pages
+              ? { platform, pages: true }
+              : { platform, another: direct > (intent === "reconnect" ? 1 : 0) },
       );
       const result = await WebBrowser.openAuthSessionAsync(url, "buddysocials://accounts");
       if (result.type !== "success") return false;

@@ -61,3 +61,9 @@ export const dayCountersFields = {
   saves: v.number(),
   followers: v.number(),
 };
+
+/** Which token a credential row holds; see the credentials table. */
+export const credentialPurposeValidator = v.union(v.literal("primary"), v.literal("dma"), v.literal("tiktokBusiness"));
+
+/** Sign-ins that use a separate developer app instead of the platform's main one. */
+export const connectAppValidator = v.union(v.literal("linkedinPages"), v.literal("linkedinDma"), v.literal("tiktokBusiness"));

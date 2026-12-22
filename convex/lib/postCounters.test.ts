@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { EMPTY_DAY, type PostCounters } from "../../shared/metrics";
 import { dayGrowth, mergeReading } from "./postCounters";
 
+const DAY = 86_400_000;
+const OLD = 30 * DAY;
 const reading = (counters: PostCounters, native: Record<string, number> = {}) => ({ counters, native });
 
 /** Feeds reads through in order, the way successive syncs do, and adds up the growth. */
@@ -10,7 +12,7 @@ function viewsGained(first: PostCounters, ...reads: PostCounters[]) {
   let views = 0;
   for (const read of reads) {
     const next = mergeReading(stored, reading(read));
-    views += dayGrowth(stored.counters, next.counters).views;
+    views += dayGrowth(stored.counters, next.counters, OLD).views;
     stored = next;
   }
   return views;
@@ -43,5 +45,13 @@ test("a new post at zero views still grows normally", () => {
 test("likes can drop, and a drop is no growth", () => {
   const next = mergeReading(reading({ views: 100, likes: 5 }), reading({ views: 100, likes: 4 }));
   expect(next.counters.likes).toBe(4);
-  expect(dayGrowth({ views: 100, likes: 5 }, next.counters)).toEqual(EMPTY_DAY);
+  expect(dayGrowth({ views: 100, likes: 5 }, next.counters, OLD)).toEqual(EMPTY_DAY);
+});
+
+test("a counter that first appears on an old post is a starting point, not growth", () => {
+  const before = { views: 700, likes: 9 };
+  const after = { views: 702, likes: 9, saves: 40 };
+  expect(dayGrowth(before, after, OLD)).toEqual({ ...EMPTY_DAY, views: 2 });
+  // TikTok works out saves a day or two after publishing, so on a new post they are growth.
+  expect(dayGrowth(before, after, DAY)).toEqual({ ...EMPTY_DAY, views: 2, saves: 40 });
 });

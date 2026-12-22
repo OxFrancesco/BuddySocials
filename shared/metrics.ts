@@ -102,9 +102,11 @@ export const NATIVE_POST_METRICS: Record<Platform, readonly NativeMetric[]> = {
     { name: "like_count", label: "Likes" },
     { name: "comment_count", label: "Comments" },
     { name: "share_count", label: "Shares" },
+    { name: "saves", label: "Saves" },
     { name: "reach", label: "Reach" },
     { name: "average_time_watched", label: "Avg watch time", unit: "seconds" },
     { name: "full_video_watched_rate", label: "Watched in full", unit: "percent" },
+    { name: "new_followers", label: "Followers gained" },
   ],
   x: [
     { name: "impressions", label: "Impressions" },

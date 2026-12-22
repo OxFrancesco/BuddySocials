@@ -29,6 +29,7 @@ copy=(
   YOUTUBE_CLIENT_ID YOUTUBE_CLIENT_SECRET
   INSTAGRAM_CLIENT_ID INSTAGRAM_CLIENT_SECRET
   TIKTOK_CLIENT_KEY TIKTOK_CLIENT_SECRET
+  TIKTOK_BUSINESS_APP_ID TIKTOK_BUSINESS_APP_SECRET TIKTOK_BUSINESS_ENABLED
   X_CLIENT_ID X_CLIENT_SECRET
   LINKEDIN_CLIENT_ID LINKEDIN_CLIENT_SECRET LINKEDIN_SCOPES
   LINKEDIN_DMA_CLIENT_ID LINKEDIN_DMA_CLIENT_SECRET
@@ -72,6 +73,8 @@ cat <<EOF
 
 Prod is deployed. Register this redirect URI on every platform's developer app:
   $site/oauth/callback
+TikTok for Business needs the same address with a trailing slash:
+  $site/oauth/callback/
 Meta (Instagram + Facebook) compliance callbacks:
   Data deletion:  $site/meta/data-deletion
   Deauthorize:    $site/meta/deauthorize

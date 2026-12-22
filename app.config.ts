@@ -54,6 +54,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       monochromeImage: "./assets/android-icon-monochrome.png",
     },
     predictiveBackGestureEnabled: true,
+    // Added by the development client; the app never draws over other apps, and Play asks why it would.
+    blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
   },
   ios: { bundleIdentifier: "com.francescooddo.buddysocials", supportsTablet: true },
   plugins: [

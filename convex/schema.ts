@@ -1,6 +1,8 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  connectAppValidator,
+  credentialPurposeValidator,
   dayCountersFields,
   platformValidator,
   postCountersValidator,
@@ -39,6 +41,10 @@ export default defineSchema({
     app: v.optional(v.literal("linkedinPages")),
     /** True when LinkedIn EU DMA post-reading OAuth is linked to this personal profile. */
     dmaConnected: v.optional(v.boolean()),
+    /** True when TikTok's business access (comments, saves, watch time, retention) is linked to this account. */
+    tiktokBusinessConnected: v.optional(v.boolean()),
+    /** When the slow-moving insights were last read. TikTok updates them about once a day. */
+    insightsSyncedAt: v.optional(v.number()),
   })
     .index("by_owner", ["owner"])
     .index("by_owner_and_platform", ["owner", "platform"]),
@@ -46,8 +52,11 @@ export default defineSchema({
   /** Encrypted platform tokens for direct accounts. Never returned to clients. */
   credentials: defineTable({
     accountId: v.id("accounts"),
-    /** "primary" (default when omitted) is the main platform token; "dma" holds LinkedIn EU DMA read access. */
-    purpose: v.optional(v.union(v.literal("primary"), v.literal("dma"))),
+    /**
+     * "primary" (default when omitted) is the main platform token; "dma" holds LinkedIn EU DMA read
+     * access and "tiktokBusiness" TikTok's Accounts API access.
+     */
+    purpose: v.optional(credentialPurposeValidator),
     keyId: v.string(),
     iv: v.string(),
     ciphertext: v.string(),
@@ -84,6 +93,16 @@ export default defineSchema({
     comments: v.optional(v.number()),
     shares: v.optional(v.number()),
   }).index("by_post_and_takenAt", ["postId", "takenAt"]),
+
+  /** Watch behaviour for one post, where the platform shares it (TikTok's business access). */
+  postInsights: defineTable({
+    postId: v.id("posts"),
+    updatedAt: v.number(),
+    /** Share of viewers still watching at each second, 0 to 1. */
+    retention: v.array(v.object({ second: v.number(), share: v.number() })),
+    /** Where the views came from, largest first, 0 to 1. */
+    sources: v.array(v.object({ name: v.string(), share: v.number() })),
+  }).index("by_post", ["postId"]),
 
   /** Per-account counters for one UTC day. */
   dailyStats: defineTable({
@@ -246,8 +265,8 @@ export default defineSchema({
     /** The signed-in user's masked email, shown on the confirm page so nobody links an account into someone else's dashboard. */
     ownerLabel: v.optional(v.string()),
     /** Set when connecting LinkedIn company Pages or LinkedIn DMA post access instead of the primary profile flow. */
-    app: v.optional(v.union(v.literal("linkedinPages"), v.literal("linkedinDma"))),
-    /** Target account when attaching LinkedIn DMA post access to an existing personal profile. */
+    app: v.optional(connectAppValidator),
+    /** Target account when attaching extra access (LinkedIn DMA, TikTok business) to an existing account. */
     accountId: v.optional(v.id("accounts")),
     createdAt: v.number(),
   }).index("by_state", ["state"]),

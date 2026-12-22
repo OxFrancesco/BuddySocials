@@ -174,7 +174,7 @@ export const posts = internalMutation({
         });
         const { counters, native } = mergeReading(existing, input);
         mergedCounters = counters;
-        if (args.deltaDaily) accumulateDay(today, dayGrowth(existing.counters, counters));
+        if (args.deltaDaily) accumulateDay(today, dayGrowth(existing.counters, counters, args.takenAt - input.publishedAt));
         // Instagram and TikTok rotate signed CDN thumbnail query params on every request; avoid
         // rewriting unchanged posts (and flickering mobile thumbnails) unless other fields moved
         // or the stored URL is old enough to refresh.
@@ -261,6 +261,82 @@ export const days = internalMutation({
         await ctx.db.patch("dailyStats", existing._id, { ...row, fromReport: true });
       }
     }
+  },
+});
+
+/**
+ * Replaces the counted totals of days the platform has finished counting itself. Followers and
+ * saves stay as they are: TikTok's daily totals don't include them for every account.
+ */
+export const settledDays = internalMutation({
+  args: {
+    accountId: v.id("accounts"),
+    rows: v.array(v.object({ day: v.string(), views: v.number(), likes: v.number(), comments: v.number(), shares: v.number() })),
+  },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get("accounts", args.accountId);
+    if (account === null) return;
+    for (const row of args.rows) {
+      const existing = await dayRow(ctx, account, row.day);
+      if (existing === null) {
+        await ctx.db.insert("dailyStats", {
+          owner: account.owner,
+          accountId: account._id,
+          platform: account.platform,
+          saves: 0,
+          followers: 0,
+          ...row,
+          fromReport: true,
+        });
+      } else if (
+        !existing.fromReport ||
+        existing.views !== row.views ||
+        existing.likes !== row.likes ||
+        existing.comments !== row.comments ||
+        existing.shares !== row.shares
+      ) {
+        await ctx.db.patch("dailyStats", existing._id, { ...row, fromReport: true });
+      }
+    }
+  },
+});
+
+/** Stores watch behaviour per post. An empty list means the platform had nothing new, so the last one stays. */
+export const insights = internalMutation({
+  args: {
+    accountId: v.id("accounts"),
+    takenAt: v.number(),
+    rows: v.array(
+      v.object({
+        platformPostId: v.string(),
+        retention: v.array(v.object({ second: v.number(), share: v.number() })),
+        sources: v.array(v.object({ name: v.string(), share: v.number() })),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get("accounts", args.accountId);
+    if (account === null) return;
+    for (const { platformPostId, retention, sources } of args.rows) {
+      if (retention.length === 0 && sources.length === 0) continue;
+      const post = await ctx.db
+        .query("posts")
+        .withIndex("by_account_and_platformPostId", (q) => q.eq("accountId", account._id).eq("platformPostId", platformPostId))
+        .unique();
+      if (post === null) continue;
+      const existing = await ctx.db
+        .query("postInsights")
+        .withIndex("by_post", (q) => q.eq("postId", post._id))
+        .unique();
+      const fresh = {
+        updatedAt: args.takenAt,
+        ...(retention.length > 0 ? { retention } : {}),
+        ...(sources.length > 0 ? { sources } : {}),
+      };
+      if (existing === null) await ctx.db.insert("postInsights", { postId: post._id, retention, sources, updatedAt: args.takenAt });
+      else await ctx.db.patch("postInsights", existing._id, fresh);
+    }
+    await ctx.db.patch("accounts", account._id, { insightsSyncedAt: args.takenAt });
   },
 });
 

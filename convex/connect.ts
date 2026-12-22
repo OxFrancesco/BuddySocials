@@ -9,6 +9,7 @@ import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { administeredPages, authorizationUrl as pagesAuthorizationUrl, exchangeCode } from "./social/linkedinPages";
 import * as linkedinDma from "./social/linkedinDma";
 import * as facebook from "./social/facebook";
+import * as tiktokBusiness from "./social/tiktokBusiness";
 import { requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { openCredential, sealCredential } from "./social/client";
@@ -62,6 +63,8 @@ export const begin = action({
     pages: v.optional(v.boolean()),
     /** LinkedIn only: link EU DMA read access to sync personal LinkedIn posts. */
     dma: v.optional(v.boolean()),
+    /** TikTok only: link comments, saves, watch time and retention to an account already connected. */
+    business: v.optional(v.boolean()),
     accountId: v.optional(v.id("accounts")),
   },
   handler: async (ctx, args): Promise<string> => {
@@ -94,6 +97,7 @@ async function startFor(
     client?: "desktop";
     pages?: boolean;
     dma?: boolean;
+    business?: boolean;
     accountId?: Doc<"accounts">["_id"];
     ownerLabel?: string;
   },
@@ -113,6 +117,24 @@ async function startFor(
         codeVerifier,
         redirectUri,
         app: "linkedinDma",
+        ...(args.accountId ? { accountId: args.accountId } : {}),
+        ...(args.client ? { client: args.client } : {}),
+        ...label,
+      });
+      return url;
+    }
+    if (args.business) {
+      if (args.platform !== "tiktok") throw new Error("Only TikTok has business access.");
+      // TikTok for Business only accepts redirect addresses that end in a slash.
+      const slashed = `${redirectUri}/`;
+      const url = tiktokBusiness.authorizationUrl(state, slashed);
+      await ctx.runMutation(internal.connectStore.saveAttempt, {
+        owner,
+        platform: "tiktok",
+        state,
+        codeVerifier,
+        redirectUri: slashed,
+        app: "tiktokBusiness",
         ...(args.accountId ? { accountId: args.accountId } : {}),
         ...(args.client ? { client: args.client } : {}),
         ...label,
@@ -285,6 +307,37 @@ async function completeDma(
   }
 }
 
+/** Links TikTok's business access to the TikTok account it belongs to. */
+async function completeTikTokBusiness(
+  ctx: ActionCtx,
+  attempt: Doc<"connectAttempts">,
+  callbackUrl: string,
+  desktop: boolean,
+): Promise<{ platform: string; handle: string; existing: boolean; desktop: boolean } | { error: string; desktop: boolean }> {
+  try {
+    const credential = await tiktokBusiness.exchangeCode(callbackUrl, attempt.redirectUri);
+    const { name, videoIds } = await tiktokBusiness.businessIdentity(credential);
+    const stored = await ctx.runMutation(internal.connectStore.storeTikTokBusiness, {
+      owner: attempt.owner,
+      ...(attempt.accountId ? { accountId: attempt.accountId } : {}),
+      name,
+      videoIds,
+      sealed: sealCredential(credential),
+      ...(credential.expiresAt ? { expiresAt: credential.expiresAt } : {}),
+    });
+    if (stored === null) {
+      return {
+        error: `You signed in to TikTok as ${name}, which isn't the account you picked. Switch accounts in TikTok or your browser, then try again.`,
+        desktop,
+      };
+    }
+    return { platform: "tiktok", handle: `Comments and insights for ${stored.handle}`, existing: false, desktop };
+  } catch (error) {
+    console.error("TikTok business sign-in failed", error instanceof Error ? error.message : String(error));
+    return { error: friendlyConnectError("tiktok", error), desktop };
+  }
+}
+
 /** Runs from the HTTP callback: exchanges the code, seals the token, creates the account. */
 export const complete = internalAction({
   args: { state: v.string(), callbackUrl: v.string() },
@@ -296,6 +349,7 @@ export const complete = internalAction({
     const desktop = attempt.client === "desktop";
     if (attempt.app === "linkedinPages") return await completePages(ctx, attempt, args.callbackUrl, desktop);
     if (attempt.app === "linkedinDma") return await completeDma(ctx, attempt, args.callbackUrl, desktop);
+    if (attempt.app === "tiktokBusiness") return await completeTikTokBusiness(ctx, attempt, args.callbackUrl, desktop);
     if (attempt.platform === "facebook") return await completeFacebook(ctx, attempt, args.callbackUrl, desktop);
     const tokens: { accountId: string; displayName: string; token: OAuthTokenSet }[] = [];
     try {

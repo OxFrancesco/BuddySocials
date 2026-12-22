@@ -28,6 +28,15 @@ import { countersFrom, extractComment, extractPost, followersFrom, type Extracte
 import { fetchWithRetry } from "./social/fetch";
 import { refreshPagesToken } from "./social/linkedinPages";
 import * as linkedinDma from "./social/linkedinDma";
+import {
+  businessDays,
+  businessVideos,
+  refreshBusinessToken,
+  replyTikTok,
+  syncTikTokComments,
+  type BusinessCredential,
+  type BusinessVideo,
+} from "./social/tiktokBusiness";
 import { refreshIfNeeded } from "./social/oauth";
 import { addDays, dayKey } from "../shared/format";
 import type { Platform } from "../shared/platforms";
@@ -40,6 +49,8 @@ const COMMENTS_PER_POST = 50;
 const PAGE_SIZE: Partial<Record<Platform, number>> = { tiktok: 20, youtube: 50 };
 const POST_CHUNK = 50;
 const DAY_CHUNK = 180;
+/** TikTok recounts insights about once a day, so reading them on every sync would only repeat them. */
+const INSIGHTS_EVERY_MS = 6 * 3_600_000;
 /** Hard wall-clock deadline so a hung upstream always releases the sync claim cleanly. */
 const SYNC_DEADLINE_MS = 85_000;
 
@@ -134,6 +145,7 @@ export async function load(ctx: ActionCtx, accountId: Id<"accounts">) {
     account: Doc<"accounts">;
     sealed: { iv: string; ciphertext: string } | null;
     dmaSealed: { iv: string; ciphertext: string } | null;
+    businessSealed: { iv: string; ciphertext: string } | null;
   } | null = await ctx.runQuery(internal.accounts.getInternal, { accountId });
   if (loaded === null) return null;
   let credential = loaded.sealed === null ? null : openCredential(loaded.sealed);
@@ -170,8 +182,59 @@ export async function load(ctx: ActionCtx, accountId: Id<"accounts">) {
       console.warn("linkedinDma refresh failed", error instanceof Error ? error.message : String(error));
     }
   }
+  const businessCredential =
+    loaded.businessSealed === null ? null : await loadBusiness(ctx, accountId, openCredential(loaded.businessSealed) as BusinessCredential);
   const adapter = adapterFor(loaded.account, credential);
-  return { account: loaded.account, adapter, social: socialFor(adapter), credential, dmaCredential };
+  return { account: loaded.account, adapter, social: socialFor(adapter), credential, dmaCredential, businessCredential };
+}
+
+/**
+ * TikTok's business access is an extra: when it can't be refreshed the account still syncs without
+ * it. One TikTok has revoked is forgotten, which brings back the button to link it again.
+ */
+async function loadBusiness(ctx: ActionCtx, accountId: Id<"accounts">, credential: BusinessCredential): Promise<BusinessCredential | null> {
+  try {
+    const refreshed = await refreshBusinessToken(credential);
+    if (refreshed === null) return credential;
+    await ctx.runMutation(internal.connectStore.replaceCredential, {
+      accountId,
+      purpose: "tiktokBusiness",
+      sealed: sealCredential(refreshed),
+      ...(refreshed.expiresAt ? { expiresAt: refreshed.expiresAt } : {}),
+    });
+    return refreshed;
+  } catch (error) {
+    await businessFailed(ctx, accountId, "refresh", error);
+    return null;
+  }
+}
+
+async function businessFailed(ctx: ActionCtx, accountId: Id<"accounts">, step: string, error: unknown) {
+  console.warn("tiktok business", step, error instanceof SocialError ? `${error.code} ${error.message}` : String(error));
+  if (error instanceof SocialError && error.code === "reconnect_required") {
+    await ctx.runMutation(internal.connectStore.clearTikTokBusiness, { accountId });
+  }
+}
+
+/** Never rejects: a failed read leaves the normal sync as it was, and the next one tries again. */
+async function readBusiness(
+  ctx: ActionCtx,
+  accountId: Id<"accounts">,
+  credential: BusinessCredential,
+  backfill: boolean,
+  signal: AbortSignal,
+): Promise<Map<string, BusinessVideo> | null> {
+  try {
+    const [videos, rows] = await Promise.all([
+      businessVideos(credential, POST_LIMIT, signal),
+      businessDays(credential, backfill ? 59 : 10, signal),
+    ]);
+    await ctx.runMutation(internal.ingest.settledDays, { accountId, rows });
+    return videos;
+  } catch (error) {
+    await businessFailed(ctx, accountId, "insights", error).catch(() => undefined);
+    return null;
+  }
 }
 
 /** The SDK's Instagram post insights skip `views`, the metric Instagram's own dashboard leads with. */
@@ -222,7 +285,7 @@ export const syncAccount = internalAction({
       return null;
     }
     if (loaded === null) return null;
-    const { account, adapter, social, credential, dmaCredential } = loaded;
+    const { account, adapter, social, credential, dmaCredential, businessCredential } = loaded;
     const platform = account.platform;
     const manifest = adapter.capabilities;
     const ref = connectedAccountRef({ backend: "default", platform, accountId: account.platformAccountId });
@@ -276,6 +339,10 @@ export const syncAccount = internalAction({
             (error: unknown) => ({ error }),
           )
         : null;
+
+      // TikTok's slow numbers: saves, watch time, retention, and daily totals it has finished counting.
+      const insightsDue = businessCredential !== null && (args.backfill || now - (account.insightsSyncedAt ?? 0) >= INSIGHTS_EVERY_MS);
+      const businessRead = insightsDue ? readBusiness(ctx, account._id, businessCredential, args.backfill, deadline.signal) : Promise.resolve(null);
 
       // 2. Recent posts and their counters, in as few calls as each platform allows.
       const direct = adapter.id !== "demo" && credential ? credential.accessToken : null;
@@ -351,6 +418,7 @@ export const syncAccount = internalAction({
         .filter((post, index, all) => all.findIndex((other) => other.platformPostId === post.platformPostId) === index)
         .slice(0, POST_LIMIT);
 
+      const businessPosts = await businessRead;
       const withMetrics = await mapLimit(posts, 8, async (post) => {
         let metrics: readonly MetricValue[] = known?.get(post.platformPostId) ?? [];
         if (known === null) {
@@ -366,7 +434,7 @@ export const syncAccount = internalAction({
             metrics = [...metrics, ...(await instagramViews(post.platformPostId, direct, deadline.signal))];
           }
         }
-        const { counters, native } = countersFrom(metrics);
+        const { counters, native } = countersFrom([...metrics, ...(businessPosts?.get(post.platformPostId)?.metrics ?? [])]);
         let history: { at: number; views: number }[] | undefined;
         if (args.backfill && adapter.id === "demo" && now - post.publishedAt < COMMENT_WINDOW) {
           const points: number[] = [];
@@ -425,6 +493,14 @@ export const syncAccount = internalAction({
         }
       }
 
+      if (businessPosts !== null) {
+        await ctx.runMutation(internal.ingest.insights, {
+          accountId: account._id,
+          takenAt: now,
+          rows: [...businessPosts.values()].map((video) => video.insights),
+        });
+      }
+
       // 3. Followers. A transient follower blip doesn't discard already-synced posts.
       let followers: number | undefined;
       if (followersResult !== null) {
@@ -442,7 +518,7 @@ export const syncAccount = internalAction({
       }
 
       // 4. Comments.
-      if (supports(manifest, "comments.read", platform)) {
+      if (supports(manifest, "comments.read", platform) || businessCredential !== null) {
         const doneBefore = args.backfill ? now - (adapter.id === "demo" ? 1 : 30) * DAY : undefined;
         let syncedComments: SyncedComment[] = [];
 
@@ -502,6 +578,13 @@ export const syncAccount = internalAction({
               const result = await syncXComments(account, direct, recent, counted, now);
               if (result.limited) limited.push("comments");
               syncedComments = result.items;
+            }
+          } else if (businessCredential !== null) {
+            try {
+              syncedComments = await syncTikTokComments(businessCredential, recent, now, deadline.signal);
+            } catch (error) {
+              await businessFailed(ctx, account._id, "comments", error);
+              limited.push("comments");
             }
           } else if (direct && platform === "linkedin") {
             const result = await syncLinkedInComments(account, direct, scopes, recent, counted, now);
@@ -624,7 +707,7 @@ export const sendReply = internalAction({
       // Inside the try: a failed token refresh has to mark the reply failed, not leave it "sending".
       const loaded = await load(ctx, target.comment.accountId);
       if (loaded === null) return null;
-      const { account, social, credential } = loaded;
+      const { account, social, credential, businessCredential } = loaded;
       const replyText = target.comment.reply.text;
       if (account.source === "direct" && credential !== null) {
         if (account.platform === "youtube") {
@@ -633,6 +716,14 @@ export const sendReply = internalAction({
           await replyInstagram(credential.accessToken, target.comment.platformCommentId, replyText);
         } else if (account.platform === "x") {
           await replyX(credential.accessToken, target.comment.platformCommentId, replyText);
+        } else if (account.platform === "tiktok") {
+          if (businessCredential === null) throw new Error("Add TikTok comments and insights again on the Accounts screen, then reply.");
+          await replyTikTok(
+            businessCredential,
+            target.post.platformPostId,
+            target.comment.parentId ?? target.comment.platformCommentId,
+            replyText,
+          );
         } else {
           await social.comments.reply(
             {

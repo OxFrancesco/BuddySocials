@@ -83,45 +83,45 @@ function back(params: Record<string, string>): Response {
   });
 }
 
-http.route({
-  path: "/oauth/callback",
-  method: "GET",
-  handler: httpAction(async (ctx, request) => {
-    const url = new URL(request.url);
-    const state = url.searchParams.get("state");
-    const attempt = state ? await ctx.runQuery(internal.connectStore.peekAttempt, { state, now: Date.now() }) : null;
-    const failed = url.searchParams.get("error");
-    if (failed || !state) {
-      const detail = [failed, url.searchParams.get("error_reason"), url.searchParams.get("error_description")].filter(Boolean).join(" ");
-      const message = attempt ? friendlyConnectError(attempt.platform, detail || "cancel") : "Sign-in was cancelled.";
-      return attempt?.desktop ? page(message) : back({ error: message });
-    }
-    if (attempt === null) return back({ error: "That sign-in link expired. Try connecting again." });
-    // Sign-ins started from the Convex CLI have no browser user to confirm with.
-    if (attempt.ownerLabel === null) return await finishConnect(ctx, state, request.url);
-    return confirmPage(request.url, attempt.platform, attempt.ownerLabel);
-  }),
+/** TikTok for Business only accepts redirect addresses with a trailing slash; every other platform uses the first. */
+const CALLBACK_PATHS = ["/oauth/callback", "/oauth/callback/"];
+
+const oauthReturn = httpAction(async (ctx, request) => {
+  const url = new URL(request.url);
+  const state = url.searchParams.get("state");
+  const attempt = state ? await ctx.runQuery(internal.connectStore.peekAttempt, { state, now: Date.now() }) : null;
+  const failed = url.searchParams.get("error");
+  if (failed || !state) {
+    const detail = [failed, url.searchParams.get("error_reason"), url.searchParams.get("error_description")].filter(Boolean).join(" ");
+    const message = attempt ? friendlyConnectError(attempt.platform, detail || "cancel") : "Sign-in was cancelled.";
+    return attempt?.desktop ? page(message) : back({ error: message });
+  }
+  if (attempt === null) return back({ error: "That sign-in link expired. Try connecting again." });
+  // Sign-ins started from the Convex CLI have no browser user to confirm with.
+  if (attempt.ownerLabel === null) return await finishConnect(ctx, state, request.url);
+  return confirmPage(request.url, attempt.platform, attempt.ownerLabel);
 });
 
-http.route({
-  path: "/oauth/callback",
-  method: "POST",
-  handler: httpAction(async (ctx, request) => {
-    let callback: URL;
-    try {
-      const form = new URLSearchParams(await request.text());
-      callback = new URL(form.get("callback") ?? "");
-    } catch {
-      return new Response("Bad request", { status: 400 });
-    }
-    const self = new URL(request.url);
-    const state = callback.searchParams.get("state");
-    if (callback.origin !== self.origin || callback.pathname !== "/oauth/callback" || !state) {
-      return new Response("Bad request", { status: 400 });
-    }
-    return await finishConnect(ctx, state, callback.toString());
-  }),
+const oauthConfirm = httpAction(async (ctx, request) => {
+  let callback: URL;
+  try {
+    const form = new URLSearchParams(await request.text());
+    callback = new URL(form.get("callback") ?? "");
+  } catch {
+    return new Response("Bad request", { status: 400 });
+  }
+  const self = new URL(request.url);
+  const state = callback.searchParams.get("state");
+  if (callback.origin !== self.origin || !CALLBACK_PATHS.includes(callback.pathname) || !state) {
+    return new Response("Bad request", { status: 400 });
+  }
+  return await finishConnect(ctx, state, callback.toString());
 });
+
+for (const path of CALLBACK_PATHS) {
+  http.route({ path, method: "GET", handler: oauthReturn });
+  http.route({ path, method: "POST", handler: oauthConfirm });
+}
 
 /** The desktop app asks this which build is newest for its platform. Nothing here is private. */
 http.route({

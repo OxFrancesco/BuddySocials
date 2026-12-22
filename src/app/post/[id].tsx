@@ -18,9 +18,19 @@ import { Byline } from "@/ui/byline";
 import { Body, Display, Figure, Label } from "@/ui/text";
 import { color } from "@/theme";
 
+/** TikTok's traffic source names, in its app's own words. */
+const SOURCE_LABEL: Record<string, string> = {
+  Follow: "Following",
+  "Personal Profile": "Your profile",
+  "Direct Message": "Messages",
+  Others: "Other",
+};
 const POST_CHART_CONFIG = { views: { label: "Views", color: color.coral } } as const;
 const POST_CHART_STYLE = { height: 180, minHeight: 0 } as const;
 const POST_CHART_MARGINS = { top: 8, right: 24, bottom: 22, left: 40 } as const;
+const RETENTION_CONFIG = { share: { label: "Still watching", color: color.coral } } as const;
+const formatShare = (value: number) => `${Math.round(value)}%`;
+const formatSecond = (value: unknown) => `${Number(value)}s`;
 const formatGrouped = (value: number) => grouped(value);
 
 function formatNative(value: number, unit?: "seconds" | "minutes" | "percent") {
@@ -51,6 +61,11 @@ export default function PostScreen() {
       .filter((point) => point.views !== null)
       .map((point) => ({ at: point.at, label: snapshotLabel(point.at), views: point.views ?? 0 }));
   }, [post]);
+
+  const retention = useMemo(
+    () => (post?.insights?.retention ?? []).map((point) => ({ second: point.second, label: `${point.second}s in`, share: point.share * 100 })),
+    [post?.insights],
+  );
 
   const formatTick = useCallback((value: unknown) => relativeTime(Number(value), now), [now]);
 
@@ -88,6 +103,33 @@ export default function PostScreen() {
             <YAxis tickCount={3} tickFormatter={compact} />
             <Tooltip labelKey="label" valueFormatter={formatGrouped} />
           </AreaChart>
+        </View>
+      ) : null}
+      {retention.length > 2 ? (
+        <View testID="post-retention" style={{ gap: 8 }}>
+          <Label>Still watching</Label>
+          <AreaChart data={retention} config={RETENTION_CONFIG} style={POST_CHART_STYLE} margins={POST_CHART_MARGINS} animate>
+            <Area dataKey="share" variant="gradient" />
+            <XAxis dataKey="second" maxTicks={4} tickFormatter={formatSecond} />
+            <YAxis tickCount={3} tickFormatter={formatShare} />
+            <Tooltip labelKey="label" valueFormatter={formatShare} />
+          </AreaChart>
+        </View>
+      ) : null}
+      {post.insights && post.insights.sources.length > 0 ? (
+        <View testID="post-sources" style={{ gap: 10 }}>
+          <Label>Where views came from</Label>
+          {post.insights.sources.slice(0, 5).map((source) => (
+            <View key={source.name} style={{ gap: 4 }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Body>{SOURCE_LABEL[source.name] ?? source.name}</Body>
+                <Body>{formatNative(source.share, "percent")}</Body>
+              </View>
+              <View style={{ height: 4, backgroundColor: color.line }}>
+                <View style={{ height: 4, width: `${Math.min(100, source.share * 100)}%`, backgroundColor: color.coral }} />
+              </View>
+            </View>
+          ))}
         </View>
       ) : null}
     </View>

@@ -31,16 +31,23 @@ export function asDayCounters(counters: PostCounters): DayCounters {
   };
 }
 
-/** What a post gained between two reads. A drop counts as no growth. */
-export function dayGrowth(before: PostCounters, after: PostCounters): DayCounters {
-  const a = asDayCounters(after);
-  const b = asDayCounters(before);
+/** How long after publishing a counter can show up late and still be new growth. */
+const LATE_COUNTER_MS = 3 * 86_400_000;
+
+/**
+ * What a post gained between two reads. A drop counts as no growth. A counter an older post has
+ * never had before (saves, once TikTok insights are linked) is a lifetime total to start from, not
+ * something it gained today.
+ */
+export function dayGrowth(before: PostCounters, after: PostCounters, ageMs: number): DayCounters {
+  const gained = (was: number | undefined, now: number | undefined) =>
+    was === undefined && ageMs > LATE_COUNTER_MS ? 0 : Math.max(0, (now ?? 0) - (was ?? 0));
   return {
-    views: Math.max(0, a.views - b.views),
-    likes: Math.max(0, a.likes - b.likes),
-    comments: Math.max(0, a.comments - b.comments),
-    shares: Math.max(0, a.shares - b.shares),
-    saves: Math.max(0, a.saves - b.saves),
+    views: gained(postViews(before), postViews(after)),
+    likes: gained(before.likes, after.likes),
+    comments: gained(before.comments, after.comments),
+    shares: gained(before.shares, after.shares),
+    saves: gained(before.saves, after.saves),
     followers: 0,
   };
 }

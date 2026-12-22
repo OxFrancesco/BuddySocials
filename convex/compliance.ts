@@ -135,6 +135,11 @@ async function deletePost(ctx: MutationCtx, postId: Id<"posts">) {
     .withIndex("by_post_and_takenAt", (q) => q.eq("postId", postId))
     .take(100);
   for (const snapshot of snapshots) await ctx.db.delete("postSnapshots", snapshot._id);
+  const insights = await ctx.db
+    .query("postInsights")
+    .withIndex("by_post", (q) => q.eq("postId", postId))
+    .take(5);
+  for (const row of insights) await ctx.db.delete("postInsights", row._id);
   if (snapshots.length < 100) await ctx.db.delete("posts", postId);
 }
 

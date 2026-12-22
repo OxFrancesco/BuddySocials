@@ -37,6 +37,7 @@ export default function Accounts() {
   const available = useQuery(api.connectStore.availability, {});
   const pagesAvailable = useQuery(api.connectStore.pagesAvailable, {}) === true;
   const dmaAvailable = useQuery(api.connectStore.dmaAvailable, {}) === true;
+  const businessAvailable = useQuery(api.connectStore.tiktokBusinessAvailable, {}) === true;
   const syncNow = useMutation(api.accounts.syncNow);
   const disconnect = useMutation(api.connectStore.disconnect);
   const loadDemo = useMutation(api.accounts.loadDemo);
@@ -123,6 +124,16 @@ export default function Accounts() {
                           label={busy === "linkedin" ? "Opening" : "Sync posts"}
                           disabled={busy !== null}
                           onPress={() => void connect("linkedin", "reconnect", { dma: true, accountId: account._id })}
+                        />
+                      ) : null}
+                      {platform === "tiktok" && businessAvailable && !account.tiktokBusinessConnected && account.status !== "reconnect" ? (
+                        <Button
+                          testID="connect-tiktok-business"
+                          size="sm"
+                          variant="primary"
+                          label={busy === "tiktok" ? "Opening" : "Add comments and insights"}
+                          disabled={busy !== null}
+                          onPress={() => void connect("tiktok", "reconnect", { business: true, accountId: account._id })}
                         />
                       ) : null}
                       <Button

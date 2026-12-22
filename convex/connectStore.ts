@@ -1,8 +1,9 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation, mutation, query, internalQuery } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { internalMutation, mutation, query, internalQuery, type MutationCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
-import { platformValidator } from "./validators";
+import { connectAppValidator, credentialPurposeValidator, platformValidator } from "./validators";
 import { PLATFORMS, type Platform } from "../shared/platforms";
 
 const ATTEMPT_TTL = 10 * 60_000;
@@ -57,7 +58,26 @@ export const dmaAvailable = query({
   },
 });
 
-const appValidator = v.optional(v.union(v.literal("linkedinPages"), v.literal("linkedinDma")));
+/**
+ * Whether TikTok comments and insights can be offered. TikTok has to approve the business app first
+ * and refuses the sign-in until then, so it stays hidden until TIKTOK_BUSINESS_ENABLED is set.
+ */
+export const tiktokBusinessAvailable = query({
+  args: {},
+  handler: async (ctx) => {
+    if ((await optionalOwner(ctx)) === null) return false;
+    return Boolean(
+      process.env.TIKTOK_BUSINESS_ENABLED?.trim() &&
+        process.env.TIKTOK_BUSINESS_APP_ID?.trim() &&
+        process.env.TIKTOK_BUSINESS_APP_SECRET?.trim(),
+    );
+  },
+});
+
+/** The main platform token; the other rows add access from a second developer app. */
+export function isPrimary(row: Pick<Doc<"credentials">, "purpose">): boolean {
+  return row.purpose === undefined || row.purpose === "primary";
+}
 
 export const saveAttempt = internalMutation({
   args: {
@@ -69,7 +89,7 @@ export const saveAttempt = internalMutation({
     redirectUri: v.string(),
     client: v.optional(v.literal("desktop")),
     ownerLabel: v.optional(v.string()),
-    app: appValidator,
+    app: v.optional(connectAppValidator),
     accountId: v.optional(v.id("accounts")),
   },
   handler: async (ctx, args) => {
@@ -160,7 +180,7 @@ export const storeConnection = internalMutation({
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("accountId", accountId))
       .take(5);
-    const credential = credentials.find((row) => row.purpose !== "dma") ?? null;
+    const credential = credentials.find(isPrimary) ?? null;
     const fields = { purpose: "primary" as const, ...args.sealed, updatedAt: Date.now(), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}) };
     if (credential === null) await ctx.db.insert("credentials", { accountId, ...fields });
     else await ctx.db.replace("credentials", credential._id, { accountId, ...fields });
@@ -237,10 +257,97 @@ export const clearDmaCredential = internalMutation({
   },
 });
 
+/**
+ * Links TikTok's business access to the account it belongs to. The two TikTok apps know the same
+ * person by different IDs, so the account is recognised by the videos both can see. A brand-new
+ * account without videos is matched by name.
+ */
+export const storeTikTokBusiness = internalMutation({
+  args: {
+    owner: v.string(),
+    accountId: v.optional(v.id("accounts")),
+    name: v.string(),
+    videoIds: v.array(v.string()),
+    sealed: v.object({ keyId: v.string(), iv: v.string(), ciphertext: v.string() }),
+    expiresAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const accounts = await ctx.db
+      .query("accounts")
+      .withIndex("by_owner_and_platform", (q) => q.eq("owner", args.owner).eq("platform", "tiktok"))
+      .take(20);
+    let account: Doc<"accounts"> | null = null;
+    for (const candidate of accounts) {
+      if (candidate.source !== "direct" || (args.accountId !== undefined && candidate._id !== args.accountId)) continue;
+      if (await sameTikTok(ctx, candidate, args)) {
+        account = candidate;
+        break;
+      }
+    }
+    if (account === null) return null;
+    const credentials = await ctx.db
+      .query("credentials")
+      .withIndex("by_account", (q) => q.eq("accountId", account._id))
+      .take(5);
+    const existing = credentials.find((row) => row.purpose === "tiktokBusiness") ?? null;
+    const fields = {
+      accountId: account._id,
+      purpose: "tiktokBusiness" as const,
+      ...args.sealed,
+      updatedAt: Date.now(),
+      ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}),
+    };
+    if (existing === null) await ctx.db.insert("credentials", fields);
+    else await ctx.db.replace("credentials", existing._id, fields);
+    const syncStartedAt = Date.now();
+    await ctx.db.patch("accounts", account._id, {
+      tiktokBusinessConnected: true,
+      insightsSyncedAt: undefined,
+      status: "syncing",
+      syncStartedAt,
+      lastError: undefined,
+      limited: undefined,
+      consecutiveErrors: 0,
+    });
+    await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: account._id, backfill: true, syncStartedAt });
+    return { handle: account.handle };
+  },
+});
+
+async function sameTikTok(ctx: MutationCtx, account: Doc<"accounts">, signedIn: { name: string; videoIds: string[] }): Promise<boolean> {
+  for (const platformPostId of signedIn.videoIds) {
+    const post = await ctx.db
+      .query("posts")
+      .withIndex("by_account_and_platformPostId", (q) => q.eq("accountId", account._id).eq("platformPostId", platformPostId))
+      .first();
+    if (post !== null) return true;
+  }
+  if (signedIn.videoIds.length > 0) return false;
+  const name = signedIn.name.trim().toLowerCase();
+  return account.displayName.trim().toLowerCase() === name || account.handle.trim().toLowerCase() === name;
+}
+
+/** Forgets TikTok's business access once it stops working, so the app offers to link it again. */
+export const clearTikTokBusiness = internalMutation({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, args) => {
+    const credentials = await ctx.db
+      .query("credentials")
+      .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
+      .take(5);
+    for (const row of credentials) {
+      if (row.purpose === "tiktokBusiness") await ctx.db.delete("credentials", row._id);
+    }
+    if ((await ctx.db.get("accounts", args.accountId)) !== null) {
+      await ctx.db.patch("accounts", args.accountId, { tiktokBusinessConnected: false });
+    }
+  },
+});
+
 export const replaceCredential = internalMutation({
   args: {
     accountId: v.id("accounts"),
-    purpose: v.optional(v.union(v.literal("primary"), v.literal("dma"))),
+    purpose: v.optional(credentialPurposeValidator),
     sealed: v.object({ keyId: v.string(), iv: v.string(), ciphertext: v.string() }),
     expiresAt: v.optional(v.number()),
   },
@@ -250,10 +357,7 @@ export const replaceCredential = internalMutation({
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
       .take(5);
-    const credential =
-      purpose === "dma"
-        ? credentials.find((row) => row.purpose === "dma") ?? null
-        : credentials.find((row) => row.purpose !== "dma") ?? null;
+    const credential = credentials.find((row) => (purpose === "primary" ? isPrimary(row) : row.purpose === purpose)) ?? null;
     if (credential === null) return;
     await ctx.db.replace("credentials", credential._id, {
       accountId: args.accountId,

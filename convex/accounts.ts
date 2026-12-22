@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import { isPrimary } from "./connectStore";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit, tryRateLimit } from "./lib/rateLimits";
 import { PLATFORMS } from "../shared/platforms";
@@ -88,6 +89,7 @@ export const list = query({
         limited: account.limited ?? null,
         publishOnly,
         dmaConnected: account.dmaConnected === true,
+        tiktokBusinessConnected: account.tiktokBusinessConnected === true,
         /** "page" for LinkedIn company Pages, so a reconnect goes through the Pages sign-in. */
         kind: account.app === "linkedinPages" ? ("page" as const) : ("profile" as const),
       };
@@ -282,6 +284,11 @@ async function deleteBatch(ctx: MutationCtx, accountId: Id<"accounts">): Promise
       .withIndex("by_post_and_takenAt", (q) => q.eq("postId", post._id))
       .take(100);
     for (const snapshot of snapshots) await ctx.db.delete("postSnapshots", snapshot._id);
+    const insights = await ctx.db
+      .query("postInsights")
+      .withIndex("by_post", (q) => q.eq("postId", post._id))
+      .take(5);
+    for (const row of insights) await ctx.db.delete("postInsights", row._id);
     if (snapshots.length < 100) await ctx.db.delete("posts", post._id);
   }
   if (posts.length > 0) return true;
@@ -311,12 +318,14 @@ export const getInternal = internalQuery({
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
       .take(5);
-    const primary = credentials.find((row) => row.purpose !== "dma") ?? null;
+    const primary = credentials.find(isPrimary) ?? null;
     const dma = credentials.find((row) => row.purpose === "dma") ?? null;
+    const business = credentials.find((row) => row.purpose === "tiktokBusiness") ?? null;
     return {
       account,
       sealed: primary === null ? null : { iv: primary.iv, ciphertext: primary.ciphertext },
       dmaSealed: dma === null ? null : { iv: dma.iv, ciphertext: dma.ciphertext },
+      businessSealed: business === null ? null : { iv: business.iv, ciphertext: business.ciphertext },
     };
   },
 });
