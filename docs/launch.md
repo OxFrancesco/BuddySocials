@@ -3,6 +3,21 @@
 What has to happen before anyone outside the test accounts can use BuddySocials. Checked against each
 platform's own documentation on 22 December 2026.
 
+## Status on 22 December 2026
+
+| Step | State |
+| --- | --- |
+| TikTok developer account | Registered for TTFunnel, Inc. under francesco@ttfunnel.ai |
+| TikTok Accounts API access form | Submitted |
+| TikTok app "BuddySocials" | Pending review. Scopes: Account user, Get account media, Account comment |
+| D-U-N-S number | Requested, D&B case 11481671. Free, up to 30 business days |
+| Meta business verification | Company details entered for the TTFunnel portfolio, not finished |
+| Meta App Review, Google verification | Not started |
+| Google Play account | Waits for the D-U-N-S number |
+
+When TikTok approves the app, set its ID and secret as described below. The app sends people back to
+the production address, so test the sign-in there or add the test address first.
+
 ## Order
 
 1. Keep the legal pages in `site/` current with `scripts/deploy-site.sh`. Reviewers open them.
