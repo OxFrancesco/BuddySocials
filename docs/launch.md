@@ -23,6 +23,8 @@ the production address, so test the sign-in there or add the test address first.
 1. Keep the legal pages in `site/` current with `scripts/deploy-site.sh`. Reviewers open them.
 2. Submit TikTok, Meta and Google. They run in parallel and each takes days to weeks.
 3. Keep the production backend on `main` with `bunx convex deploy`. Last done on 22 December 2026.
+   Uploaded files and desktop builds live in Cloudflare R2, not Convex. `scripts/deploy-media.sh prod`
+   publishes the Worker in front of them; `MEDIA_URL` and `MEDIA_SECRET` on Convex point at it.
 4. Build with EAS and start the Play test.
 5. Turn each platform on in production as its approval arrives.
 
