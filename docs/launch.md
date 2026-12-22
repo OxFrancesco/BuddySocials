@@ -11,7 +11,7 @@ platform's own documentation on 22 December 2026.
 | TikTok Accounts API access form | Submitted |
 | TikTok app "BuddySocials" | Pending review. Scopes: Account user, Get account media, Account comment |
 | D-U-N-S number | Requested, D&B case 11481671. Free, up to 30 business days |
-| Meta business verification | Company details entered for the TTFunnel portfolio, not finished |
+| Meta business verification | Submitted on 22 December 2026, in review. About 2 working days |
 | Meta App Review, Google verification | Not started |
 | Google Play account | Waits for the D-U-N-S number |
 
