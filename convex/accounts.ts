@@ -5,7 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx } fr
 import { isPrimary } from "./connectStore";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit, tryRateLimit } from "./lib/rateLimits";
-import { dropSyncTimes, isRunning, lastAttempt, ownerSyncTimes, setSyncTimes, syncTimes } from "./lib/syncState";
+import { clearDeadClaim, dropSyncTimes, isRunning, lastAttempt, ownerSyncTimes, setSyncTimes, syncTimes } from "./lib/syncState";
 import { PLATFORMS } from "../shared/platforms";
 
 const DEMO_PROFILES = {
@@ -193,6 +193,7 @@ export const syncOnOpen = mutation({
     const due: Doc<"accounts">[] = [];
     const times = await ownerSyncTimes(ctx, owner, accounts);
     for (const [index, account] of accounts.entries()) {
+      await clearDeadClaim(ctx, account, times[index]!, now);
       if (account.status === "reconnect") continue;
       if (isRunning(times[index]!, now)) {
         alreadySyncing += 1;
@@ -249,8 +250,9 @@ export const syncDue = internalMutation({
     const result = await ctx.db.query("accounts").paginate({ numItems: 200, cursor: args.cursor ?? null });
     if (!result.isDone) await ctx.scheduler.runAfter(0, internal.accounts.syncDue, { cursor: result.continueCursor });
     for (const account of result.page) {
-      if (account.status === "reconnect") continue;
       const times = await syncTimes(ctx, account);
+      await clearDeadClaim(ctx, account, times, now);
+      if (account.status === "reconnect") continue;
       if (now - lastAttempt(times) < backgroundWait(account, times.openedAt, now)) continue;
       await claimSync(ctx, account, false);
     }
@@ -384,7 +386,7 @@ export const finishSync = internalMutation({
       account.lastError !== undefined ||
       (account.consecutiveErrors ?? 0) !== 0 ||
       account.followers !== followers ||
-      account.limited?.join() !== limited?.join()
+      [...(account.limited ?? [])].sort().join() !== [...(limited ?? [])].sort().join()
     ) {
       await ctx.db.patch("accounts", args.accountId, { status: "connected", lastError: undefined, consecutiveErrors: 0, limited, followers });
     }

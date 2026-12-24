@@ -81,7 +81,7 @@ export async function loadOverview(ctx: QueryCtx, owner: string, today: string, 
     if (index !== undefined) {
       const list = series[row.platform];
       if (list) list[index] = add(list[index]!, counters(row));
-    } else if (previous[row.platform]) {
+    } else if (row.day < from && row.day >= previousFrom && previous[row.platform]) {
       previous[row.platform] = add(previous[row.platform]!, counters(row));
     }
   }

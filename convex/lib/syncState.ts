@@ -51,6 +51,14 @@ export function isRunning(times: SyncTimes, now: number): boolean {
   return times.startedAt !== undefined && now - times.startedAt < SYNC_STALE_MS;
 }
 
+/**
+ * Clears the claim of a sync that died without reporting back. Until then the apps show the account as
+ * syncing, which would hide "Sign in again" or an error, because no sync retries those soon.
+ */
+export async function clearDeadClaim(ctx: MutationCtx, account: Account, times: SyncTimes, now: number): Promise<void> {
+  if (times.startedAt !== undefined && !isRunning(times, now)) await setSyncTimes(ctx, account, { startedAt: undefined });
+}
+
 /** When the last sync ended, whether it worked or not. */
 export function lastAttempt(times: SyncTimes): number {
   return Math.max(times.attemptAt ?? 0, times.syncedAt ?? 0);

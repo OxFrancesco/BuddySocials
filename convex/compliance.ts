@@ -188,6 +188,7 @@ export const metaDeletion = internalMutation({
     // Stop syncs and posting right away; the rows go in the batches that follow.
     for (const account of accounts) {
       await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Deleted at your request." });
+      await setSyncTimes(ctx, account, { startedAt: undefined });
     }
     await ctx.scheduler.runAfter(0, internal.compliance.purgeAccounts, { accountIds: accounts.map((a) => a._id), requestId });
     return code;
@@ -328,6 +329,10 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
     }
     for (const doc of await ctx.db.query("metaUsers").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
       await ctx.db.delete("metaUsers", doc._id);
+      deleted++;
+    }
+    for (const doc of await ctx.db.query("syncStates").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("syncStates", doc._id);
       deleted++;
     }
     return deleted > 0;

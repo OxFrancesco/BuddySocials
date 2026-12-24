@@ -85,13 +85,22 @@ test("an ordinary sync leaves the account row alone, and the app still sees it s
   expect((await read()).seen.followers).toBe(9);
 });
 
-test("a sync that was running when the person removed the app can't reconnect the account", async () => {
+test("a sync that dies doesn't hide that an account needs a new sign-in", async () => {
+  const t = convexTest(schema, modules);
+  const id = await t.run((ctx) => ctx.db.insert("accounts", { ...account, status: "reconnect" }));
+  await t.run((ctx) => ctx.db.insert("syncStates", { owner: "me", accountId: id, startedAt: Date.now() - 3 * MINUTE }));
+  const me = t.withIdentity({ tokenIdentifier: "me" });
+  await t.mutation(internal.accounts.syncDue, {});
+  expect((await me.query(api.accounts.list, {}))[0]).toMatchObject({ status: "reconnect", syncStartedAt: null });
+});
+
+test.each(["metaDeauthorize", "metaDeletion"] as const)("a sync still running after %s can't reconnect the account", async (callback) => {
   const t = convexTest(schema, modules);
   const now = Date.now();
   const id = await t.run((ctx) => ctx.db.insert("accounts", { ...account, platform: "instagram", platformAccountId: "ig", openedAt: now, lastSyncedAt: now - HOUR }));
   await t.mutation(internal.accounts.syncDue, {});
   const claim = (await t.run((ctx) => ctx.db.query("syncStates").first()))!.startedAt!;
-  await t.mutation(internal.compliance.metaDeauthorize, { source: "instagram", userId: "ig" });
+  await t.mutation(internal.compliance[callback], { source: "instagram", userId: "ig" });
   await t.mutation(internal.accounts.finishSync, { accountId: id, syncStartedAt: claim });
   expect((await t.run((ctx) => ctx.db.get("accounts", id)))?.status).toBe("reconnect");
 });
