@@ -187,8 +187,8 @@ export const metaDeletion = internalMutation({
     });
     // Stop syncs and posting right away; the rows go in the batches that follow.
     for (const account of accounts) {
-      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Deleted at your request." });
-      await setSyncTimes(ctx, account, { startedAt: undefined });
+      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Deleted at your request.", syncStartedAt: undefined });
+      await dropSyncTimes(ctx, account._id);
     }
     await ctx.scheduler.runAfter(0, internal.compliance.purgeAccounts, { accountIds: accounts.map((a) => a._id), requestId });
     return code;
@@ -373,8 +373,8 @@ export const deleteMyAccount = mutation({
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .take(50);
     for (const account of accounts) {
-      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Being deleted." });
-      await setSyncTimes(ctx, account, { startedAt: undefined });
+      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Being deleted.", syncStartedAt: undefined });
+      await dropSyncTimes(ctx, account._id);
     }
     await ctx.scheduler.runAfter(0, internal.compliance.purgeOwner, { owner, step: 0 });
     return null;
