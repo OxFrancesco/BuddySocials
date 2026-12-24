@@ -74,13 +74,22 @@ export async function uploadToYouTube(video: Video, accessToken: string): Promis
  * Sets a video's thumbnail. YouTube only lets verified channels do this, and says so when it refuses.
  * https://developers.google.com/youtube/v3/docs/thumbnails/set
  */
-export async function setYouTubeThumbnail(videoId: string, image: Blob, accessToken: string): Promise<void> {
-  const response = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=media&videoId=${encodeURIComponent(videoId)}`, {
+export async function setYouTubeThumbnail(videoId: string, image: { send: SendRange; byteSize: number; mimeType: string }, accessToken: string): Promise<void> {
+  let response = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?uploadType=resumable&videoId=${encodeURIComponent(videoId)}`, {
     method: "POST",
-    headers: { authorization: `Bearer ${accessToken}`, "content-type": image.type || "image/jpeg" },
-    body: image,
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "x-upload-content-length": String(image.byteSize),
+      "x-upload-content-type": image.mimeType,
+    },
   });
-  if (response.ok) return;
+  if (response.ok) {
+    const session = response.headers.get("location");
+    if (!session || !session.startsWith("https://www.googleapis.com/")) throw new Error("YouTube didn't say where to upload the cover. Try again.");
+    const answer = await image.send({ start: 0, end: image.byteSize }, session, { "content-type": image.mimeType });
+    if (answer.status >= 200 && answer.status < 300) return;
+    response = new Response(answer.body, { status: answer.status });
+  }
   const body = (await response.json().catch(() => null)) as { error?: { message?: string; errors?: { reason?: string }[] } } | null;
   const reason = body?.error?.errors?.[0]?.reason ?? "";
   console.error("youtube thumbnail", response.status, reason, body?.error?.message ?? "");

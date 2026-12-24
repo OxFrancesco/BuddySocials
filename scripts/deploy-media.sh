@@ -29,6 +29,8 @@ export default defineConfig({
   worker: {
     name: "$name",
     compatibilityDate: "2026-11-01",
+    // Links people import are fetched as the public internet sees them, never as this zone's own origins.
+    compatibilityFlags: ["global_fetch_strictly_public"],
     entrypoint,
     domains: ["$host"],
     triggers: [triggers.fetch({ pattern: "$host/*", zone: "buddytools.org" })],

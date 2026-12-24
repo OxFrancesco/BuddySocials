@@ -18,6 +18,7 @@ import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { requireOwner } from "./lib/owner";
 import { fileUrl, rangeSender, readFile } from "./lib/fileStore";
 import { enforceRateLimit } from "./lib/rateLimits";
+import { uploadToLinkedIn } from "./social/linkedinUpload";
 import { jpegSize } from "./social/probe";
 import { sendToTikTokInbox } from "./social/tiktokInbox";
 import { publishToPage } from "./social/facebook";
@@ -32,6 +33,9 @@ const PROCESSING_WAIT_MS = 4 * 60_000;
 /** When to stop following a post the platform is still processing, leaving time to record the result. */
 const FOLLOW_UNTIL_MS = 8 * 60_000;
 const FOLLOW_EVERY_MS = 5000;
+
+/** Enough of a JPEG to find its size, unless it carries unusually large metadata. */
+const JPEG_START_BYTES = 512 * 1024;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -53,9 +57,10 @@ async function attachmentFor(
     // Every image in a carousel has to share one shape, and Instagram wants to know it up front.
     let size: { width: number; height: number } | null = null;
     if (carousel && item.kind === "image") {
-      const blob = await readFile(ctx, item.storageId);
-      if (blob === null) throw missing();
-      size = await jpegSize(blob);
+      const start = await readFile(ctx, item.storageId, JPEG_START_BYTES);
+      if (start === null) throw missing();
+      size = await jpegSize(start);
+      if (size === null && item.byteSize > JPEG_START_BYTES) size = await jpegSize((await readFile(ctx, item.storageId)) ?? start);
       if (size === null) throw new Error("One of the images couldn't be read. Export it again as JPEG.");
     }
     return { kind: item.kind, source: { kind: "https-url", url }, mimeType: item.mimeType, byteSize: item.byteSize, ...(size ?? {}) };
@@ -90,7 +95,7 @@ async function sendToTikTok(loaded: Loaded, draft: Doc<"drafts">, accountRef: Co
 }
 
 /** Uploads the draft's video to YouTube using the draft's chosen visibility and title. */
-async function sendToYouTube(ctx: ActionCtx, loaded: Loaded, draft: Doc<"drafts">, accountRef: ConnectedAccountRef): Promise<DeliveryOutcome> {
+async function sendToYouTube(loaded: Loaded, draft: Doc<"drafts">, accountRef: ConnectedAccountRef): Promise<DeliveryOutcome> {
   const video = draft.media[0];
   if (video === undefined || video.kind !== "video") throw new Error("YouTube needs a video.");
   if (loaded.credential === null) throw new Error("Sign in to YouTube again, then publish.");
@@ -103,8 +108,7 @@ async function sendToYouTube(ctx: ActionCtx, loaded: Loaded, draft: Doc<"drafts"
   // The video is up either way; a cover YouTube refuses is no reason to call the post failed.
   if (draft.cover) {
     try {
-      const cover = await readFile(ctx, draft.cover.storageId);
-      if (cover !== null) await setYouTubeThumbnail(videoId, cover, loaded.credential.accessToken);
+      await setYouTubeThumbnail(videoId, { ...draft.cover, send: rangeSender(draft.cover.storageId) }, loaded.credential.accessToken);
     } catch (error) {
       console.error("publish youtube cover", String(error));
     }
@@ -150,18 +154,22 @@ async function sendToFacebook(ctx: ActionCtx, loaded: Loaded, draft: Doc<"drafts
 }
 
 /** Posts through the SDK and returns what the platform said about the one target. */
-async function publishWithSdk(ctx: ActionCtx, { account, social }: Loaded, draft: Doc<"drafts">, delivery: Doc<"draftDeliveries">, accountRef: ConnectedAccountRef) {
+async function publishWithSdk(ctx: ActionCtx, { account, credential, social }: Loaded, draft: Doc<"drafts">, delivery: Doc<"draftDeliveries">, accountRef: ConnectedAccountRef) {
   const hasVideo = draft.media.some((item) => item.kind === "video");
   const options = hasVideo ? VIDEO_BUDGET : undefined;
   const media: MediaAttachment[] = [];
   for (const item of draft.media) {
-    const attachment = await attachmentFor(ctx, account.platform, item, draft.media.length > 1);
     // LinkedIn only posts media it already holds, so the file goes there first and the post names it.
-    if (account.platform === "linkedin") {
-      const ref = await social.media.upload(attachment, accountRef, options);
-      media.push({ kind: item.kind, source: { kind: "media-ref", ref }, mimeType: item.mimeType });
+    if (account.platform === "linkedin" && credential !== null) {
+      const { kind, byteSize, mimeType } = item;
+      const mediaId = await uploadToLinkedIn({ send: rangeSender(item.storageId), kind, byteSize, mimeType }, accountRef.accountId, credential.accessToken);
+      media.push({
+        kind,
+        source: { kind: "media-ref", ref: { kind: "media", version: 1, backend: accountRef.backend, platform: "linkedin", accountId: accountRef.accountId, mediaId } },
+        mimeType,
+      });
     } else {
-      media.push(attachment);
+      media.push(await attachmentFor(ctx, account.platform, item, draft.media.length > 1));
     }
   }
   const text = textForPlatform(draft.text, account.platform, draft.platformText).trim();
@@ -229,7 +237,7 @@ export const deliver = internalAction({
         direct && account.platform === "tiktok"
           ? await sendToTikTok(loaded, draft, accountRef)
           : direct && account.platform === "youtube"
-            ? await sendToYouTube(ctx, loaded, draft, accountRef)
+            ? await sendToYouTube(loaded, draft, accountRef)
             : direct && account.platform === "facebook"
               ? await sendToFacebook(ctx, loaded, draft, accountRef)
               : await publishWithSdk(ctx, { ...loaded, social }, draft, delivery, accountRef);
@@ -323,9 +331,8 @@ export const applyCover = internalAction({
     try {
       const loaded = await load(ctx, found.delivery.accountId);
       if (loaded === null || loaded.credential === null) throw new Error("Sign in to YouTube again to set the cover.");
-      const cover = await readFile(ctx, found.draft.cover.storageId);
-      if (cover === null) throw new Error("The cover is missing. Add it again.");
-      await setYouTubeThumbnail(found.delivery.platformPostId, cover, loaded.credential.accessToken);
+      const { cover } = found.draft;
+      await setYouTubeThumbnail(found.delivery.platformPostId, { ...cover, send: rangeSender(cover.storageId) }, loaded.credential.accessToken);
       return null;
     } catch (error) {
       console.error("apply cover", String(error));
