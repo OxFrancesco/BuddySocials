@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { friendlyConnectError } from "./lib/connectErrors";
+import { dayKey } from "../shared/format";
 import type { Platform } from "../shared/platforms";
 import { verifyMetaRequest } from "./lib/signedRequest";
 import * as mcp from "./mcp";
@@ -22,7 +23,7 @@ http.route({
     const header = request.headers.get("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!/^[0-9a-f]{64}$/.test(token)) return new Response("Unauthorized", { status: 401 });
-    const snapshot = await ctx.runQuery(internal.homeWidgets.snapshotForToken, { token, now: Date.now() });
+    const snapshot = await ctx.runQuery(internal.homeWidgets.snapshotForToken, { token, today: dayKey(Date.now()) });
     if (snapshot === null) return new Response("Unauthorized", { status: 401 });
     return new Response(JSON.stringify(snapshot), {
       status: 200,

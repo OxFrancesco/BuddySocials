@@ -13,7 +13,6 @@ const pacific = new Intl.DateTimeFormat("en-CA", {
 /** Estimate only the gap after the latest channel report. The next report supersedes these values. */
 export async function pendingYouTubeViews(
   ctx: QueryCtx,
-  owner: string,
   accounts: Doc<"accounts">[],
   rows: Doc<"dailyStats">[],
   days: string[],
@@ -33,17 +32,22 @@ export async function pendingYouTubeViews(
   }
   if (pending.size === 0) return views;
 
-  // Match the sync's 50 most recent uploads. Read an extra day for the opening counter.
-  const posts = await ctx.db
-    .query("posts")
-    .withIndex("by_owner_and_platform_and_publishedAt", (q) => q.eq("owner", owner).eq("platform", "youtube"))
-    .order("desc")
-    .take(50);
+  // Only videos stored since the gap began can have gained views in it. Read an extra day for the opening counter.
+  const changed = await Promise.all(
+    [...pending].map(([accountId, missing]) =>
+      ctx.db
+        .query("posts")
+        .withIndex("by_account_and_lastSyncedAt", (q) => q.eq("accountId", accountId).gte("lastSyncedAt", Date.parse(missing[0]!)))
+        .order("desc")
+        .take(100),
+    ),
+  );
+  const posts = changed.flat();
   await Promise.all(
     posts.map(async (post) => {
       const missing = pending.get(post.accountId);
       const start = missing?.[0];
-      if (!missing || !start || !post.counters.views || post.lastSyncedAt < Date.parse(start)) return;
+      if (!missing || !start || !post.counters.views) return;
       const snapshots = await ctx.db
         .query("postSnapshots")
         .withIndex("by_post_and_takenAt", (q) => q.eq("postId", post._id).gte("takenAt", Date.parse(addDays(start, -1))))

@@ -31,6 +31,7 @@ import type * as lib_postCounters from "../lib/postCounters.js";
 import type * as lib_postDigest from "../lib/postDigest.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
 import type * as lib_signedRequest from "../lib/signedRequest.js";
+import type * as lib_syncState from "../lib/syncState.js";
 import type * as lib_youtubeViews from "../lib/youtubeViews.js";
 import type * as mcp from "../mcp.js";
 import type * as media from "../media.js";
@@ -84,6 +85,7 @@ declare const fullApi: ApiFromModules<{
   "lib/postDigest": typeof lib_postDigest;
   "lib/rateLimits": typeof lib_rateLimits;
   "lib/signedRequest": typeof lib_signedRequest;
+  "lib/syncState": typeof lib_syncState;
   "lib/youtubeViews": typeof lib_youtubeViews;
   mcp: typeof mcp;
   media: typeof media;

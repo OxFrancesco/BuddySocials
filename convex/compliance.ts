@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, type MutationCtx } from "./_generated/server";
 import { requireOwner } from "./lib/owner";
+import { dropSyncTimes, setSyncTimes } from "./lib/syncState";
 import { discard } from "./media";
 
 /** Which BuddySocials platforms each Meta app signs requests for. */
@@ -128,6 +129,7 @@ async function purgeAccountBatch(ctx: MutationCtx, accountId: Id<"accounts">): P
     .withIndex("by_account", (q) => q.eq("accountId", accountId))
     .take(5);
   for (const row of digests) await ctx.db.delete("postDigests", row._id);
+  await dropSyncTimes(ctx, accountId);
 
   const links = await ctx.db
     .query("metaUsers")
@@ -206,8 +208,9 @@ export const metaDeauthorize = internalMutation({
       await ctx.db.patch("accounts", account._id, {
         status: "reconnect",
         lastError: "BuddySocials was removed from this account's app settings.",
-        syncStartedAt: undefined,
       });
+      // A sync that is still running no longer matches a claim, so it can't mark the account connected again.
+      await setSyncTimes(ctx, account, { startedAt: undefined });
     }
     return accounts.length;
   },
@@ -365,7 +368,8 @@ export const deleteMyAccount = mutation({
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .take(50);
     for (const account of accounts) {
-      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Being deleted.", syncStartedAt: undefined });
+      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Being deleted." });
+      await setSyncTimes(ctx, account, { startedAt: undefined });
     }
     await ctx.scheduler.runAfter(0, internal.compliance.purgeOwner, { owner, step: 0 });
     return null;

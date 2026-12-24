@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { convexTest } from "convex-test";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { backgroundWait } from "./accounts";
 import { loadGoals } from "./goals";
@@ -39,8 +39,8 @@ test("storing posts leaves a digest the next sync can compare with, and deleting
 
 test("accounts sync hourly in use and daily after a week away", () => {
   const now = Date.now();
-  const wait = (fields: Partial<Doc<"accounts">>) =>
-    backgroundWait({ ...account, _id: "a", _creationTime: now - 30 * DAY, ...fields } as Doc<"accounts">, now) / MINUTE;
+  const wait = ({ openedAt, ...fields }: Partial<Doc<"accounts">>) =>
+    backgroundWait({ ...account, _id: "a", _creationTime: now - 30 * DAY, ...fields } as Doc<"accounts">, openedAt, now) / MINUTE;
   expect(wait({ openedAt: now - DAY })).toBe(55);
   expect(wait({ openedAt: now - DAY, platform: "x" })).toBe(120);
   expect(wait({ openedAt: now - DAY, status: "error", consecutiveErrors: 3 })).toBe(180);
@@ -60,8 +60,40 @@ test("the background job only claims accounts that are due", async () => {
     await add({ openedAt: now - 8 * DAY, lastSyncedAt: now - 20 * HOUR }),
   ];
   await t.mutation(internal.accounts.syncDue, {});
-  const statuses = await t.run((ctx) => Promise.all(ids.map(async (id) => (await ctx.db.get("accounts", id))?.status)));
-  expect(statuses).toEqual(["connected", "syncing", "connected"]);
+  expect(await t.run(async (ctx) => (await ctx.db.query("syncStates").collect()).map((state) => state.accountId))).toEqual([ids[1]!]);
+});
+
+test("an ordinary sync leaves the account row alone, and the app still sees it start and end", async () => {
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  const id = await t.run((ctx) => ctx.db.insert("accounts", { ...account, followers: 7, consecutiveErrors: 0, lastSyncedAt: now - HOUR, openedAt: now }));
+  const read = async () => ({
+    row: await t.run((ctx) => ctx.db.get("accounts", id)),
+    seen: (await t.withIdentity({ tokenIdentifier: "me" }).query(api.accounts.list, {}))[0]!,
+  });
+  const before = await read();
+  expect(before.seen).toMatchObject({ status: "connected", syncStartedAt: null, lastSyncedAt: now - HOUR });
+  await t.mutation(internal.accounts.syncDue, {});
+  const { seen } = await read();
+  expect([seen.status, seen.lastSyncedAt]).toEqual(["syncing", now - HOUR]);
+  await t.mutation(internal.accounts.finishSync, { accountId: id, syncStartedAt: seen.syncStartedAt!, followers: 7 });
+  const after = await read();
+  expect(after.seen).toMatchObject({ status: "connected", syncStartedAt: null });
+  expect(after.seen.lastSyncedAt).toBeGreaterThanOrEqual(now);
+  expect(after.row).toEqual(before.row);
+  await t.mutation(internal.accounts.finishSync, { accountId: id, followers: 9 });
+  expect((await read()).seen.followers).toBe(9);
+});
+
+test("a sync that was running when the person removed the app can't reconnect the account", async () => {
+  const t = convexTest(schema, modules);
+  const now = Date.now();
+  const id = await t.run((ctx) => ctx.db.insert("accounts", { ...account, platform: "instagram", platformAccountId: "ig", openedAt: now, lastSyncedAt: now - HOUR }));
+  await t.mutation(internal.accounts.syncDue, {});
+  const claim = (await t.run((ctx) => ctx.db.query("syncStates").first()))!.startedAt!;
+  await t.mutation(internal.compliance.metaDeauthorize, { source: "instagram", userId: "ig" });
+  await t.mutation(internal.accounts.finishSync, { accountId: id, syncStartedAt: claim });
+  expect((await t.run((ctx) => ctx.db.get("accounts", id)))?.status).toBe("reconnect");
 });
 
 test("goals that share days get the same totals from one read as they did from their own", async () => {

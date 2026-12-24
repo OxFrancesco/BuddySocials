@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, mutation, query, internalQuery, type MutationCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
+import { setSyncTimes } from "./lib/syncState";
 import { connectAppValidator, credentialPurposeValidator, platformValidator } from "./validators";
 import { PLATFORMS, type Platform } from "../shared/platforms";
 
@@ -162,14 +163,12 @@ export const storeConnection = internalMutation({
         handle: args.handle,
         displayName: args.displayName,
         status: "syncing",
-        syncStartedAt,
         ...(args.scopes ? { scopes: args.scopes } : {}),
         ...(args.app ? { app: args.app } : {}),
       });
     } else {
       await ctx.db.patch("accounts", accountId, {
         status: "syncing",
-        syncStartedAt,
         lastError: undefined,
         consecutiveErrors: 0,
         displayName: args.displayName,
@@ -184,6 +183,7 @@ export const storeConnection = internalMutation({
     const fields = { purpose: "primary" as const, ...args.sealed, updatedAt: Date.now(), ...(args.expiresAt ? { expiresAt: args.expiresAt } : {}) };
     if (credential === null) await ctx.db.insert("credentials", { accountId, ...fields });
     else await ctx.db.replace("credentials", credential._id, { accountId, ...fields });
+    await setSyncTimes(ctx, (await ctx.db.get("accounts", accountId))!, { startedAt: syncStartedAt });
     await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId, backfill: true, syncStartedAt });
     if (args.platform === "instagram") await ctx.scheduler.runAfter(0, internal.complianceNode.linkInstagramAccounts, {});
     return { accountId, existing: match !== undefined };
@@ -231,11 +231,11 @@ export const storeDmaCredential = internalMutation({
     await ctx.db.patch("accounts", account._id, {
       dmaConnected: true,
       status: "syncing",
-      syncStartedAt,
       lastError: undefined,
       limited: undefined,
       consecutiveErrors: 0,
     });
+    await setSyncTimes(ctx, account, { startedAt: syncStartedAt });
     await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: account._id, backfill: true, syncStartedAt });
     return { accountId: account._id, handle: account.handle };
   },
@@ -305,11 +305,11 @@ export const storeTikTokBusiness = internalMutation({
       tiktokBusinessConnected: true,
       insightsSyncedAt: undefined,
       status: "syncing",
-      syncStartedAt,
       lastError: undefined,
       limited: undefined,
       consecutiveErrors: 0,
     });
+    await setSyncTimes(ctx, account, { startedAt: syncStartedAt });
     await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: account._id, backfill: true, syncStartedAt });
     return { handle: account.handle };
   },
@@ -384,6 +384,7 @@ export const disconnect = mutation({
 export const setPlatformAccountId = internalMutation({
   args: { accountId: v.id("accounts"), platformAccountId: v.string() },
   handler: async (ctx, args) => {
-    await ctx.db.patch("accounts", args.accountId, { platformAccountId: args.platformAccountId, status: "syncing", syncStartedAt: Date.now(), lastError: undefined });
+    await ctx.db.patch("accounts", args.accountId, { platformAccountId: args.platformAccountId, status: "syncing", lastError: undefined });
+    await setSyncTimes(ctx, (await ctx.db.get("accounts", args.accountId))!, { startedAt: Date.now() });
   },
 });

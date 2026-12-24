@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import { dailyRows } from "./dashboard";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { platformValidator } from "./validators";
 import { addDays } from "../shared/format";
@@ -94,7 +95,13 @@ export type GoalView = {
 };
 
 /** Every goal with its live progress, sorted so the ones needing attention come first. */
-export async function loadGoals(ctx: QueryCtx, owner: string, today: string): Promise<{ goals: GoalView[]; hits: number }> {
+export async function loadGoals(
+  ctx: QueryCtx,
+  owner: string,
+  today: string,
+  /** Daily rows the caller already read, from `from` up to today. Only older days are read again. */
+  loaded?: { from: string; rows: Doc<"dailyStats">[] },
+): Promise<{ goals: GoalView[]; hits: number }> {
   const goals = await ctx.db
     .query("goals")
     .withIndex("by_owner", (q) => q.eq("owner", owner))
@@ -117,18 +124,12 @@ export async function loadGoals(ctx: QueryCtx, owner: string, today: string): Pr
     return { goal, window, earlier, from, to: window.end < today ? window.end : today };
   });
   const counted = plans.filter(({ goal, from, to }) => goal.metric !== "posts" && from <= to);
-  const stats =
-    counted.length === 0
-      ? []
-      : await ctx.db
-          .query("dailyStats")
-          .withIndex("by_owner_and_day", (q) =>
-            q
-              .eq("owner", owner)
-              .gte("day", counted.reduce((min, { from }) => (from < min ? from : min), counted[0]!.from))
-              .lte("day", counted.reduce((max, { to }) => (to > max ? to : max), counted[0]!.to)),
-          )
-          .take(8000);
+  const first = counted.reduce((min, { from }) => (from < min ? from : min), today);
+  let stats = loaded?.rows ?? [];
+  if (counted.length > 0 && (loaded === undefined || first < loaded.from)) {
+    const to = loaded === undefined ? today : addDays(loaded.from, -1);
+    stats = [...(await dailyRows(ctx, owner, first, to, 8000)), ...stats];
+  }
 
   let hits = 0;
   const views: GoalView[] = [];

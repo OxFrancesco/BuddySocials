@@ -5,6 +5,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx } fr
 import { isPrimary } from "./connectStore";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit, tryRateLimit } from "./lib/rateLimits";
+import { dropSyncTimes, isRunning, lastAttempt, ownerSyncTimes, setSyncTimes, syncTimes } from "./lib/syncState";
 import { PLATFORMS } from "../shared/platforms";
 
 const DEMO_PROFILES = {
@@ -17,9 +18,6 @@ const DEMO_PROFILES = {
 } as const;
 
 const MINUTE = 60_000;
-/** An action can die without reporting back (timeout, redeploy). After this long its claim is void. */
-export const SYNC_STALE_MS = 2 * MINUTE;
-
 /** Cooldowns for automatic sync when the user opens or returns to the app. The app asks every 3 minutes. */
 const OPEN_SYNC_COOLDOWN_MS = 5 * MINUTE;
 const OPEN_SYNC_X_COOLDOWN_MS = 10 * MINUTE;
@@ -34,10 +32,6 @@ const AWAY_SYNC_MS = 24 * 60 * MINUTE - 5 * MINUTE;
 /** Transient errors auto-retry after 45s, then 3m, before falling back to the periodic schedule. */
 const RETRY_DELAYS_MS = [45_000, 3 * MINUTE] as const;
 
-function isSyncRunning(account: Doc<"accounts">, now: number): boolean {
-  return account.status === "syncing" && account.syncStartedAt !== undefined && now - account.syncStartedAt < SYNC_STALE_MS;
-}
-
 /**
  * Marks the account as syncing and starts the sync, unless one is already running.
  * Every sync starts here, so two never run for the same account and race on token refresh.
@@ -49,8 +43,8 @@ async function claimSync(
   options: { dmaRetry?: number; refreshComments?: boolean; opened?: boolean } = {},
 ): Promise<boolean> {
   const now = Date.now();
-  if (isSyncRunning(account, now)) return false;
-  await ctx.db.patch("accounts", account._id, { status: "syncing", syncStartedAt: now, ...(options.opened ? { openedAt: now } : {}) });
+  if (isRunning(await syncTimes(ctx, account), now)) return false;
+  await setSyncTimes(ctx, account, { startedAt: now, ...(options.opened ? { openedAt: now } : {}) });
   await ctx.scheduler.runAfter(0, internal.sync.syncAccount, {
     accountId: account._id,
     backfill,
@@ -70,7 +64,9 @@ export const list = query({
       .query("accounts")
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .take(20);
-    return accounts.map((account) => {
+    const times = await ownerSyncTimes(ctx, owner, accounts);
+    return accounts.map((account, index) => {
+      const { startedAt, syncedAt } = times[index]!;
       const clean = (value: string) => value.replace(/\s+/g, " ").trim();
       const publishOnly =
         account.platform === "linkedin" &&
@@ -87,10 +83,10 @@ export const list = query({
         source: account.source,
         handle: clean(account.handle),
         displayName: clean(account.displayName),
-        status: account.status,
-        syncStartedAt: account.syncStartedAt ?? null,
+        status: startedAt !== undefined ? ("syncing" as const) : account.status,
+        syncStartedAt: startedAt ?? null,
         followers: account.followers ?? null,
-        lastSyncedAt: account.lastSyncedAt ?? null,
+        lastSyncedAt: syncedAt ?? null,
         lastError: account.lastError ?? null,
         limited: account.limited ?? null,
         publishOnly,
@@ -126,8 +122,8 @@ export const loadDemo = mutation({
         handle: profile.handle,
         displayName: "Francesco Oddo",
         status: "syncing",
-        syncStartedAt: now,
       });
+      await setSyncTimes(ctx, (await ctx.db.get("accounts", id))!, { startedAt: now });
       created.push(id);
       await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: id, backfill: true, syncStartedAt: now });
     }
@@ -166,8 +162,9 @@ export const syncNow = mutation({
       if (account.status === "reconnect" && args.accountId === undefined) return false;
       return true;
     });
-    const alreadySyncing = targets.filter((account) => isSyncRunning(account, now)).length;
-    const claimable = targets.filter((account) => !isSyncRunning(account, now));
+    const times = await ownerSyncTimes(ctx, owner, targets);
+    const claimable = targets.filter((_, index) => !isRunning(times[index]!, now));
+    const alreadySyncing = targets.length - claimable.length;
     if (claimable.length === 0) return { started: 0, alreadySyncing };
     await enforceRateLimit(ctx, "sync", owner);
     let started = 0;
@@ -194,13 +191,14 @@ export const syncOnOpen = mutation({
       .take(20);
     let alreadySyncing = 0;
     const due: Doc<"accounts">[] = [];
-    for (const account of accounts) {
+    const times = await ownerSyncTimes(ctx, owner, accounts);
+    for (const [index, account] of accounts.entries()) {
       if (account.status === "reconnect") continue;
-      if (isSyncRunning(account, now)) {
+      if (isRunning(times[index]!, now)) {
         alreadySyncing += 1;
         continue;
       }
-      const last = Math.max(account.lastAttemptAt ?? 0, account.lastSyncedAt ?? 0);
+      const last = lastAttempt(times[index]!);
       const cooldown =
         account.platform === "x" && account.source === "direct"
           ? OPEN_SYNC_X_COOLDOWN_MS
@@ -220,8 +218,8 @@ export const syncOnOpen = mutation({
 });
 
 /** How long after its last attempt an account is due for a background sync. */
-export function backgroundWait(account: Doc<"accounts">, now: number): number {
-  const away = now - (account.openedAt ?? account._creationTime) >= AWAY_AFTER_MS;
+export function backgroundWait(account: Doc<"accounts">, openedAt: number | undefined, now: number): number {
+  const away = now - (openedAt ?? account._creationTime) >= AWAY_AFTER_MS;
   const wait = away
     ? AWAY_SYNC_MS
     : account.platform === "x" && account.source === "direct"
@@ -252,8 +250,8 @@ export const syncDue = internalMutation({
     if (!result.isDone) await ctx.scheduler.runAfter(0, internal.accounts.syncDue, { cursor: result.continueCursor });
     for (const account of result.page) {
       if (account.status === "reconnect") continue;
-      const last = Math.max(account.lastAttemptAt ?? 0, account.lastSyncedAt ?? 0);
-      if (now - last < backgroundWait(account, now)) continue;
+      const times = await syncTimes(ctx, account);
+      if (now - lastAttempt(times) < backgroundWait(account, times.openedAt, now)) continue;
       await claimSync(ctx, account, false);
     }
   },
@@ -310,6 +308,7 @@ async function deleteBatch(ctx: MutationCtx, accountId: Id<"accounts">): Promise
     .withIndex("by_account", (q) => q.eq("accountId", accountId))
     .take(5);
   for (const row of digests) await ctx.db.delete("postDigests", row._id);
+  await dropSyncTimes(ctx, accountId);
 
   const credentials = await ctx.db
     .query("credentials")
@@ -339,8 +338,9 @@ export const getInternal = internalQuery({
     const primary = credentials.find(isPrimary) ?? null;
     const dma = credentials.find((row) => row.purpose === "dma") ?? null;
     const business = credentials.find((row) => row.purpose === "tiktokBusiness") ?? null;
+    const { syncedAt } = await syncTimes(ctx, account);
     return {
-      account,
+      account: { ...account, lastSyncedAt: syncedAt },
       sealed: primary === null ? null : { iv: primary.iv, ciphertext: primary.ciphertext },
       dmaSealed: dma === null ? null : { iv: dma.iv, ciphertext: dma.ciphertext },
       businessSealed: business === null ? null : { iv: business.iv, ciphertext: business.ciphertext },
@@ -362,34 +362,31 @@ export const finishSync = internalMutation({
     const account = await ctx.db.get("accounts", args.accountId);
     if (account === null) return;
     // Ignore a stale completion from an abandoned action if the claim was cleared or replaced.
-    if (args.syncStartedAt !== undefined && account.syncStartedAt !== args.syncStartedAt) {
-      return;
-    }
+    const { startedAt } = await syncTimes(ctx, account);
+    if (args.syncStartedAt !== undefined && startedAt !== args.syncStartedAt) return;
     const now = Date.now();
     if (args.error !== undefined) {
       const consecutiveErrors = (account.consecutiveErrors ?? 0) + 1;
-      await ctx.db.patch("accounts", args.accountId, {
-        status: args.reconnect ? "reconnect" : "error",
-        lastError: args.error,
-        lastAttemptAt: now,
-        syncStartedAt: undefined,
-        consecutiveErrors,
-      });
+      await setSyncTimes(ctx, account, { startedAt: undefined, attemptAt: now });
+      await ctx.db.patch("accounts", args.accountId, { status: args.reconnect ? "reconnect" : "error", lastError: args.error, consecutiveErrors });
       const retryDelay = !args.reconnect && args.retryable ? RETRY_DELAYS_MS[consecutiveErrors - 1] : undefined;
       if (retryDelay !== undefined) {
         await ctx.scheduler.runAfter(retryDelay, internal.accounts.retryAccount, { accountId: args.accountId });
       }
       return;
     }
-    await ctx.db.patch("accounts", args.accountId, {
-      status: "connected",
-      lastSyncedAt: now,
-      lastAttemptAt: now,
-      syncStartedAt: undefined,
-      lastError: undefined,
-      consecutiveErrors: 0,
-      limited: args.limited !== undefined && args.limited.length > 0 ? args.limited : undefined,
-      ...(args.followers !== undefined ? { followers: args.followers } : {}),
-    });
+    await setSyncTimes(ctx, account, { startedAt: undefined, syncedAt: now, attemptAt: now });
+    // The account itself is only written when something about it changed, so an ordinary sync reloads no screen.
+    const limited = args.limited !== undefined && args.limited.length > 0 ? args.limited : undefined;
+    const followers = args.followers ?? account.followers;
+    if (
+      account.status !== "connected" ||
+      account.lastError !== undefined ||
+      (account.consecutiveErrors ?? 0) !== 0 ||
+      account.followers !== followers ||
+      account.limited?.join() !== limited?.join()
+    ) {
+      await ctx.db.patch("accounts", args.accountId, { status: "connected", lastError: undefined, consecutiveErrors: 0, limited, followers });
+    }
   },
 });

@@ -25,10 +25,9 @@ export default defineSchema({
       v.literal("error"),
     ),
     followers: v.optional(v.number()),
+    /** These three and `openedAt` are from before syncStates, and only used until an account has a row there. */
     lastSyncedAt: v.optional(v.number()),
-    /** When the running sync was claimed. A claim older than SYNC_STALE_MS is treated as abandoned. */
     syncStartedAt: v.optional(v.number()),
-    /** When the last sync ended, whether it worked or not. The hourly job spaces retries from this. */
     lastAttemptAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
     /** Consecutive failed sync attempts since the last success, used for retry backoff. */
@@ -45,12 +44,26 @@ export default defineSchema({
     tiktokBusinessConnected: v.optional(v.boolean()),
     /** When the slow-moving insights were last read. TikTok updates them about once a day. */
     insightsSyncedAt: v.optional(v.number()),
-    /** When the owner last had the app open or asked for a sync. Accounts nobody looks at sync once a day. */
     openedAt: v.optional(v.number()),
   })
     .index("by_owner", ["owner"])
     .index("by_platform", ["platform"])
     .index("by_owner_and_platform", ["owner", "platform"]),
+
+  /** When each account's syncs start and end, kept off the account because screens watch those rows. See lib/syncState. */
+  syncStates: defineTable({
+    owner: v.string(),
+    accountId: v.id("accounts"),
+    /** When the running sync was claimed. Unset while none is running. */
+    startedAt: v.optional(v.number()),
+    /** When the last sync worked, and when the last one ended whether it worked or not. */
+    syncedAt: v.optional(v.number()),
+    attemptAt: v.optional(v.number()),
+    /** When the owner last had the app open or asked for a sync. Accounts nobody looks at sync once a day. */
+    openedAt: v.optional(v.number()),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_owner", ["owner"]),
 
   /** Encrypted platform tokens for direct accounts. Never returned to clients. */
   credentials: defineTable({
@@ -85,7 +98,8 @@ export default defineSchema({
   })
     .index("by_owner_and_publishedAt", ["owner", "publishedAt"])
     .index("by_owner_and_platform_and_publishedAt", ["owner", "platform", "publishedAt"])
-    .index("by_account_and_platformPostId", ["accountId", "platformPostId"]),
+    .index("by_account_and_platformPostId", ["accountId", "platformPostId"])
+    .index("by_account_and_lastSyncedAt", ["accountId", "lastSyncedAt"]),
 
   /**
    * One row per account: a hash of each post as last stored. A sync reads this instead of every post,

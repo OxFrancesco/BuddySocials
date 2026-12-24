@@ -42,7 +42,16 @@ export type Overview = {
   pendingYouTubeDays?: string[];
 };
 
-export async function loadOverview(ctx: QueryCtx, owner: string, today: string, length: number): Promise<Overview> {
+/** The owner's daily totals over [from, to], oldest first. */
+export async function dailyRows(ctx: QueryCtx, owner: string, from: string, to: string, limit: number): Promise<Doc<"dailyStats">[]> {
+  return await ctx.db
+    .query("dailyStats")
+    .withIndex("by_owner_and_day", (q) => q.eq("owner", owner).gte("day", from).lte("day", to))
+    .take(limit);
+}
+
+/** `loaded` passes in daily rows the caller already read, when they cover at least twice `length` days up to `today`. */
+export async function loadOverview(ctx: QueryCtx, owner: string, today: string, length: number, loaded?: Doc<"dailyStats">[]): Promise<Overview> {
   const from = addDays(today, -(length - 1));
   const previousFrom = addDays(from, -length);
   const days = Array.from({ length }, (_, index) => addDays(from, index));
@@ -66,10 +75,7 @@ export async function loadOverview(ctx: QueryCtx, owner: string, today: string, 
     }
   }
 
-  const rows = await ctx.db
-    .query("dailyStats")
-    .withIndex("by_owner_and_day", (q) => q.eq("owner", owner).gte("day", previousFrom).lte("day", today))
-    .take(length * 2 * 20);
+  const rows = loaded ?? (await dailyRows(ctx, owner, previousFrom, today, length * 2 * 20));
   for (const row of rows) {
     const index = position.get(row.day);
     if (index !== undefined) {
@@ -79,7 +85,7 @@ export async function loadOverview(ctx: QueryCtx, owner: string, today: string, 
       previous[row.platform] = add(previous[row.platform]!, counters(row));
     }
   }
-  const estimates = await pendingYouTubeViews(ctx, owner, accounts, rows, days);
+  const estimates = await pendingYouTubeViews(ctx, accounts, rows, days);
   for (const [day, views] of estimates) {
     const index = position.get(day);
     if (index !== undefined) series.youtube![index]!.views += views;

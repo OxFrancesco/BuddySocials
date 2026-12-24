@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 import { internalQuery, mutation } from "./_generated/server";
-import { loadOverview } from "./dashboard";
+import { dailyRows, loadOverview } from "./dashboard";
 import { requireOwner } from "./lib/owner";
-import { addDays, dayKey } from "../shared/format";
+import { addDays } from "../shared/format";
 import { metricValue, postViews } from "../shared/metrics";
 import { loadGoals } from "./goals";
 
@@ -32,7 +32,8 @@ export const issueToken = mutation({
 });
 
 export const snapshotForToken = internalQuery({
-  args: { token: v.string(), now: v.number() },
+  // The day, not the time: with the same arguments Convex answers from its cache until the data changes.
+  args: { token: v.string(), today: v.string() },
   handler: async (ctx, args) => {
     const tokenHash = await sha256(args.token);
     const token = await ctx.db
@@ -41,8 +42,10 @@ export const snapshotForToken = internalQuery({
       .unique();
     if (token === null) return null;
     const owner = token.owner;
-    const today = dayKey(args.now);
-    const overview = await loadOverview(ctx, owner, today, 14);
+    const today = args.today;
+    const from = addDays(today, -27);
+    const rows = await dailyRows(ctx, owner, from, today, 28 * 20);
+    const overview = await loadOverview(ctx, owner, today, 14, rows);
     const daily = overview.days.map((_, index) =>
       overview.platforms.reduce((sum, platform) => sum + (overview.series[platform]?.[index]?.views ?? 0), 0),
     );
@@ -63,7 +66,7 @@ export const snapshotForToken = internalQuery({
     const newFollowers = perPlatform.reduce((sum, entry) => sum + entry.newFollowers, 0);
     const followersTotal = perPlatform.reduce((sum, entry) => sum + (entry.followers ?? 0), 0);
     const engagement = perPlatform.reduce((sum, entry) => sum + entry.engagement, 0);
-    const goalData = await loadGoals(ctx, owner, today);
+    const goalData = await loadGoals(ctx, owner, today, { from, rows });
     const latestPost = await ctx.db
       .query("posts")
       .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner))
