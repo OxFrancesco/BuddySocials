@@ -16,6 +16,26 @@ fn late(s: &App, since: &Json) -> bool {
     since.as_f64().is_some_and(|since| s.now - since > STALLED_MS)
 }
 
+/// The same rule for Claude, which reads the agent's work as JSON: cut-off work is reported as failed.
+pub fn settled(mut view: Json, now: f64) -> Json {
+    let late = |since: &Json| since.as_f64().is_some_and(|since| now - since > STALLED_MS);
+    for product in view["products"].as_array_mut().into_iter().flatten() {
+        let searching = product["searchingSince"].as_f64().is_some() && !late(&product["searchingSince"]);
+        product["searching"] = json!(searching);
+        if product["status"] == "reading" && late(&product["readingSince"]) {
+            product["status"] = json!("failed");
+            product["error"] = json!(STALLED);
+        }
+    }
+    for post in view["posts"].as_array_mut().into_iter().flatten() {
+        if post["state"] == "making" && late(&post["updatedAt"]) {
+            post["state"] = json!("failed");
+            post["error"] = json!(STALLED);
+        }
+    }
+    view
+}
+
 pub fn available(s: &App) -> bool {
     overview(s).is_some_and(|data| data["available"] == true)
 }
@@ -169,7 +189,7 @@ fn product_view(s: &App, data: &Json, product: &Json) -> El {
     let stalled = product["status"] == "reading" && late(s, &product["readingSince"]);
     let waiting = if product["status"] == "reading" && !stalled {
         Some("Reading the page")
-    } else if product["searchingSince"].is_f64() && !late(s, &product["searchingSince"]) {
+    } else if product["searchingSince"].as_f64().is_some() && !late(s, &product["searchingSince"]) {
         Some("Finding popular posts")
     } else {
         None
@@ -271,4 +291,25 @@ pub fn sample() -> Json {
             { "_id": "a3", "productId": "p1", "trendId": "t2", "kind": "images", "state": "failed", "error": "Couldn't generate an image. Try again." },
         ],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_cut_off_part_way_is_reported_as_failed() {
+        let now = 100.0 * 60_000.0;
+        let (old, fresh) = (now - 20.0 * 60_000.0, now - 60_000.0);
+        let view = settled(
+            json!({
+                "products": [{ "status": "reading", "readingSince": old, "searchingSince": null }, { "status": "ready", "readingSince": old, "searchingSince": fresh as i64 }],
+                "posts": [{ "state": "making", "updatedAt": old }, { "state": "making", "updatedAt": fresh }],
+            }),
+            now,
+        );
+        assert_eq!((&view["products"][0]["status"], &view["products"][0]["error"]), (&json!("failed"), &json!(STALLED)));
+        assert_eq!(view["products"][1]["searching"], true);
+        assert_eq!((&view["posts"][0]["state"], &view["posts"][1]["state"]), (&json!("failed"), &json!("making")));
+    }
 }

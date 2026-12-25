@@ -88,8 +88,16 @@ async function makeFor(ctx: MutationCtx, owner: string, args: MakeArgs): Promise
     if (trend === null || trend.productId !== args.productId) throw new Error("That idea is no longer available. Pick another.");
     format = trend.format;
   }
-  await enforceRateLimit(ctx, "agent", owner);
   const now = Date.now();
+  // Asking twice before the first one shows, such as with a double press, is the same request.
+  const recent = await ctx.db
+    .query("agentPosts")
+    .withIndex("by_product", (q) => q.eq("productId", args.productId))
+    .order("desc")
+    .take(20);
+  const same = recent.find((post) => post.state === "making" && now - post.updatedAt < STALLED_MS && post.kind === args.kind && post.trendId === args.trendId && post.note === (note || undefined));
+  if (same) return same._id;
+  await enforceRateLimit(ctx, "agent", owner);
   const agentPostId = await ctx.db.insert("agentPosts", {
     owner,
     productId: args.productId,

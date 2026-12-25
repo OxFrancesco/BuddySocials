@@ -372,6 +372,21 @@ fn tools_schema() -> Json {
     ])
 }
 
+const AGENT_TOOLS: [&str; 4] = ["studio_get_agent", "studio_add_product", "studio_find_trends", "studio_make_post"];
+
+/// The marketing agent's tools are left out until it is set up on the server, as they are in the app.
+fn tools_for(agent: bool) -> Json {
+    let mut tools = tools_schema();
+    if let (false, Some(list)) = (agent, tools.as_array_mut()) {
+        list.retain(|tool| !tool["name"].as_str().is_some_and(|name| AGENT_TOOLS.contains(&name)));
+    }
+    tools
+}
+
+async fn agent_available(client: &ConvexClient) -> bool {
+    matches!(client.clone().query("agent:available", backend::args_of("{}")).await, Ok(FunctionResult::Value(Value::Boolean(true))))
+}
+
 async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot>>, out: &Out) -> Option<Json> {
     let id = msg.get("id")?;
     let method = msg.get("method").and_then(Json::as_str).unwrap_or("");
@@ -391,7 +406,7 @@ async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot
             }))
         }
         "ping" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
-        "tools/list" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools_schema() } })),
+        "tools/list" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools_for(agent_available(client).await) } })),
         "tools/call" => {
             let name = params.get("name").and_then(Json::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -655,7 +670,7 @@ async fn call_tool(
                 .await
                 .map_err(|_| "Could not read the agent's work.".to_string())?;
             match res {
-                FunctionResult::Value(value) => Ok(Json::from(value)),
+                FunctionResult::Value(value) => Ok(crate::ideas::settled(Json::from(value), crate::fmt::now_ms())),
                 other => Err(backend::failure(&other).unwrap_or_else(|| "Could not read the agent's work.".into())),
             }
         }
@@ -680,5 +695,16 @@ async fn call_tool(
             agent_request(&mut client, "agent:make", payload).await
         }
         _ => Err(format!("Unknown tool: {name}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_tools_are_listed_only_when_the_server_has_the_agent() {
+        let count = |agent| tools_for(agent).as_array().map_or(0, Vec::len);
+        assert_eq!(count(true) - count(false), AGENT_TOOLS.len());
     }
 }

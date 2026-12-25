@@ -169,6 +169,21 @@ test("deleting the account while a post is being made leaves nothing behind", as
   expect(left).toEqual({ drafts: [], uploads: [], products: [], posts: [], spend: [] });
 });
 
+test("a post that finishes in the middle of an account deletion goes with it", async () => {
+  // The draft is saved after each step of the deletion in turn, so no gap between two steps is left untried.
+  for (let gap = 0; gap < 9; gap++) {
+    const { t, me, productId } = await setUp();
+    const agentPostId = await me.mutation(api.agent.make, { productId, kind: "text" });
+    // A double press asks for the same post.
+    expect(await me.mutation(api.agent.make, { productId, kind: "text" })).toBe(agentPostId);
+    for (let step = 0; step < 9; step++) {
+      for (let pass = 0; pass < 3; pass++) await t.mutation(internal.compliance.purgeOwner, { owner: "me", step });
+      if (step === gap) await t.mutation(internal.agent.finishPost, { agentPostId, title: "Late", text: "Late", platformText: {}, mediaIds: [] });
+    }
+    expect(await t.run((ctx) => ctx.db.query("drafts").take(5))).toEqual([]);
+  }
+});
+
 test("a page that stopped loading shows as failed and can be tried again", async () => {
   const { t, me, productId } = await setUp();
   const old = Date.now() - 20 * 60_000;

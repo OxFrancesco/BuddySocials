@@ -237,7 +237,25 @@ export const deletionStatus = internalQuery({
 
 /** One step of deleting everything an owner has. Each returns true while its table still has rows. */
 const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
-  // Drafts first: cancel scheduled publishing before the accounts disappear.
+  // The agent's work first. A post still being made saves its draft only while its product exists, so whatever
+  // finishes before this is removed with the drafts and files below, and nothing can be added after it.
+  async (ctx, owner) => {
+    let deleted = 0;
+    for (const doc of await ctx.db.query("products").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("products", doc._id);
+      deleted++;
+    }
+    for (const doc of await ctx.db.query("trends").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("trends", doc._id);
+      deleted++;
+    }
+    for (const doc of await ctx.db.query("agentPosts").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("agentPosts", doc._id);
+      deleted++;
+    }
+    return deleted > 0;
+  },
+  // Then drafts: cancel scheduled publishing before the accounts disappear.
   async (ctx, owner) => {
     const drafts = await ctx.db
       .query("drafts")
@@ -329,18 +347,6 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
     }
     for (const doc of await ctx.db.query("metaUsers").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
       await ctx.db.delete("metaUsers", doc._id);
-      deleted++;
-    }
-    for (const doc of await ctx.db.query("products").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
-      await ctx.db.delete("products", doc._id);
-      deleted++;
-    }
-    for (const doc of await ctx.db.query("trends").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
-      await ctx.db.delete("trends", doc._id);
-      deleted++;
-    }
-    for (const doc of await ctx.db.query("agentPosts").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
-      await ctx.db.delete("agentPosts", doc._id);
       deleted++;
     }
     for (const doc of await ctx.db.query("agentSpend").withIndex("by_owner_and_day", (q) => q.eq("owner", owner)).take(50)) {
