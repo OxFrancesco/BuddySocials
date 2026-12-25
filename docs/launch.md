@@ -102,9 +102,13 @@ account once the three variables below are set.
 > TikTok Studio shows this for TikTok alone. Our users compare the same video across TikTok, Instagram
 > and YouTube and answer comments from one place, which needs the data inside BuddySocials.
 >
-> Each user sees only their own accounts. We don't rank or discover creators, sell or share the data,
-> download videos, or use the data to train AI models. Users can disconnect an account or delete all
-> their data in the app at any time.
+> Data from the Accounts API is shown only to the user who connected that account. We don't sell or share
+> it, download videos with it, or use it to train AI models. Users can disconnect an account or delete
+> all their data in the app at any time.
+>
+> Separately from the Accounts API, BuddySocials suggests post ideas. For these it looks up public posts
+> on a topic, including TikTok posts, through a third-party service and shows a link, the author's name
+> and the view count.
 
 **Developer app access controls**
 
@@ -113,10 +117,30 @@ account once the three variables below are set.
 
 **Website:** https://socials.buddytools.org
 
+**The submitted form is out of date.** It went in with "We don't rank or discover creators". The Ideas
+feature, added on 25 December 2026, looks up public TikTok posts through Context.dev, so that sentence is
+no longer true. Send TikTok the text above before the feature is turned on in production.
+
 ### What to record
 
 Accounts screen, "Add comments and insights", TikTok's consent page, a video with its retention chart
 and traffic sources, the inbox with a TikTok comment, and a reply being sent.
+
+## The marketing agent
+
+Ideas, in the Posts tab and in Claude's tools, stays hidden until these are set on the Convex deployment:
+
+| Variable | For |
+| --- | --- |
+| `OPENROUTER_API_KEY` | Writing and pictures |
+| `CONTEXT_DEV_API_KEY` | Reading product pages, and posts from TikTok, Instagram and YouTube |
+| `EXA_API_KEY` | Posts from LinkedIn. Optional |
+| `AGENT_DAILY_USD` | The most one person can spend in a day. 3 when unset |
+| `AGENT_MODEL`, `AGENT_IMAGE_MODEL` | Other OpenRouter models. Optional |
+
+X and Facebook have no source of public posts, so their posts adapt ideas from the other four. Before
+turning it on in production: correct the TikTok form as described above, and add OpenRouter, Context.dev
+and Exa to the privacy policy.
 
 ## Meta App Review
 

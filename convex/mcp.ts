@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { AGENT_KINDS, FORMATS, type AgentKind, type Format } from "../shared/agent";
 import { YOUTUBE_VISIBILITIES, type YoutubeVisibility } from "../shared/drafts";
 import { isPlatform, type Platform } from "../shared/platforms";
 import { internal } from "./_generated/api";
@@ -294,6 +295,40 @@ const TOOLS = [
     },
   },
   {
+    name: "get_agent",
+    description:
+      "The marketing agent's products, the trends it found for each (with links and view counts of the real posts behind them), and the posts it made or is making. A post with state ready has a draft_id: show it with get_draft. Call this again to follow work in progress.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "add_product",
+    description:
+      "Gives the marketing agent a product to promote, from a public website, App Store or Google Play link. It reads the page and then looks for trends, which takes a minute or two. Follow it with get_agent.",
+    inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false },
+  },
+  {
+    name: "find_trends",
+    description: "Looks again for posts doing well in a product's niche on TikTok, Instagram, YouTube and LinkedIn, and replaces its trends. Follow it with get_agent.",
+    inputSchema: { type: "object", properties: { product_id: { type: "string" } }, required: ["product_id"], additionalProperties: false },
+  },
+  {
+    name: "make_post",
+    description:
+      "Makes a post for a product and saves it as a draft. Nothing is posted: show the person the draft and only publish or schedule it once they approve. kind images makes a slide set for Instagram, Facebook and LinkedIn; kind text writes separate posts for X, LinkedIn and Facebook. People in the pictures are AI generated, so remind the person to label the post where the network asks for it. Takes a minute or two; follow it with get_agent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        product_id: { type: "string" },
+        kind: { type: "string", enum: ["images", "text"] },
+        trend_id: { type: "string", description: "A trend from get_agent to follow. It decides the format." },
+        format: { type: "string", enum: FORMATS, description: "Used when there is no trend_id." },
+        note: { type: "string", description: "Anything the person wants mentioned or avoided." },
+      },
+      required: ["product_id", "kind"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "add_media_from_url",
     description:
       "Fetches an image or video from a public https link and stores it. Returns a media_id to pass as media_ids to save_draft or publish_post. Images up to 20 MB; videos up to 200 MB, MP4. Instagram takes JPEG images.",
@@ -397,6 +432,11 @@ async function cover(ctx: ActionCtx, owner: string, value: unknown): Promise<{ c
 function draftId(value: unknown): Id<"drafts"> {
   if (typeof value !== "string" || !value) throw new Error("draft_id is required.");
   return value as Id<"drafts">;
+}
+
+function productId(value: unknown): Id<"products"> {
+  if (typeof value !== "string" || !value) throw new Error("product_id is required.");
+  return value as Id<"products">;
 }
 
 async function callTool(ctx: ActionCtx, owner: string, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -517,6 +557,37 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       const today = new Date().toISOString().slice(0, 10);
       return await ctx.runQuery(internal.dashboard.overviewInternal, { owner, today, days });
     }
+    case "get_agent": {
+      const view = await ctx.runQuery(internal.agent.overviewInternal, { owner, now: Date.now() });
+      return {
+        available: view.available,
+        products: view.products.map(({ _id, trends, ...product }) => ({ product_id: _id, ...product, trends: trends.map(({ _id: trendId, ...trend }) => ({ trend_id: trendId, ...trend })) })),
+        posts: view.posts.map(({ _id, productId, trendId, draftId: madeDraft, ...post }) => ({ post_id: _id, product_id: productId, trend_id: trendId, draft_id: madeDraft, ...post })),
+      };
+    }
+    case "add_product": {
+      if (typeof args["url"] !== "string") throw new Error("url is required.");
+      return { product_id: await ctx.runMutation(internal.agent.addProductInternal, { owner, url: args["url"] }) };
+    }
+    case "find_trends":
+      await ctx.runMutation(internal.agent.findTrendsInternal, { owner, productId: productId(args["product_id"]) });
+      return { searching: true };
+    case "make_post": {
+      const kind = args["kind"];
+      const format = args["format"];
+      if (!(AGENT_KINDS as readonly unknown[]).includes(kind)) throw new Error("kind must be images or text.");
+      if (format !== undefined && !(FORMATS as readonly unknown[]).includes(format)) throw new Error(`format must be one of ${FORMATS.join(", ")}.`);
+      return {
+        post_id: await ctx.runMutation(internal.agent.makeInternal, {
+          owner,
+          productId: productId(args["product_id"]),
+          kind: kind as AgentKind,
+          ...(typeof args["trend_id"] === "string" ? { trendId: args["trend_id"] as Id<"trends"> } : {}),
+          ...(format !== undefined ? { format: format as Format } : {}),
+          ...(typeof args["note"] === "string" ? { note: args["note"] } : {}),
+        }),
+      };
+    }
     case "add_media_from_url": {
       if (typeof args["url"] !== "string") throw new Error("url is required.");
       const stored = await ctx.runAction(internal.mediaImport.fromUrl, {
@@ -561,7 +632,7 @@ async function answer(ctx: ActionCtx, owner: string, message: RpcRequest): Promi
         result: {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "buddysocials", version: "1.1.0" },
+          serverInfo: { name: "buddysocials", version: "1.2.0" },
         },
       };
     }

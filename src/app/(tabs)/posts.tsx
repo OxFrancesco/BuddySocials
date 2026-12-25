@@ -10,13 +10,14 @@ import { Button } from "@/ui/button";
 import { Chips, platformOptions } from "@/ui/chips";
 import { CleanupBar } from "@/ui/cleanup-bar";
 import { DraftRow } from "@/ui/draft-row";
+import { Ideas } from "@/ui/ideas";
 import { PlusButton } from "@/ui/plus";
 import { PostRow } from "@/ui/post-row";
 import { Body } from "@/ui/text";
 import { color } from "@/theme";
 
 type Filter = Platform | "all";
-type Mode = "published" | "drafts";
+type Mode = "published" | "drafts" | "ideas";
 
 export default function Posts() {
   const insets = useSafeAreaInsets();
@@ -43,6 +44,7 @@ export default function Posts() {
           options={[
             { value: "published", label: "Published" },
             { value: "drafts", label: "Drafts" },
+            { value: "ideas", label: "Ideas" },
           ]}
           value={view}
           onChange={setView}
@@ -93,7 +95,8 @@ export default function Posts() {
           )
         }
       />
-      {noDrafts ? null : (
+      <Ideas visible={view === "ideas"} />
+      {noDrafts || view === "ideas" ? null : (
         <PlusButton
           testID="add-draft"
           accessibilityLabel="New draft"
