@@ -2,11 +2,12 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { agentKey } from "./lib/agentKeys";
+import { saveFor } from "./drafts";
+import { agentIsSetUp } from "./lib/agentKeys";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { agentKindValidator, formatValidator, trendPostValidator } from "./validators";
-import { accountsFor, DEFAULT_DAILY_USD, MAX_NOTE, MAX_PRODUCTS, productUrl, type AgentKind, type Format } from "../shared/agent";
+import { accountsFor, DEFAULT_DAILY_USD, MAX_NOTE, MAX_PRODUCTS, productUrl, STALLED_MS, type AgentKind, type Format } from "../shared/agent";
 import { dayKey } from "../shared/format";
 import { postViews } from "../shared/metrics";
 
@@ -15,9 +16,6 @@ import { postViews } from "../shared/metrics";
  * an ordinary draft: approving it means publishing or scheduling that draft, and nothing here does either.
  */
 
-/** Work that hasn't ended after this long was cut off part way. */
-const STALLED_MS = 15 * 60_000;
-const STALLED = "This stopped part way. Try again.";
 const MAX_POSTS = 60;
 const KINDS_READY: readonly AgentKind[] = ["images", "text"];
 
@@ -26,12 +24,8 @@ function dailyLimit(): number {
   return Number.isFinite(limit) && limit > 0 ? limit : DEFAULT_DAILY_USD;
 }
 
-function isSetUp(): boolean {
-  return agentKey("OPENROUTER_API_KEY") !== null && agentKey("CONTEXT_DEV_API_KEY") !== null;
-}
-
 function requireSetUp() {
-  if (!isSetUp()) throw new Error("The agent isn't set up on this server yet.");
+  if (!agentIsSetUp()) throw new Error("Ideas aren't available yet.");
 }
 
 async function ownProduct(ctx: QueryCtx, owner: string, productId: Id<"products">): Promise<Doc<"products">> {
@@ -52,11 +46,12 @@ const productsOf = (ctx: QueryCtx, owner: string) =>
 async function addFor(ctx: MutationCtx, owner: string, input: string): Promise<Id<"products">> {
   requireSetUp();
   const url = productUrl(input);
-  if (url === null) throw new Error("Paste the link to a public website, App Store or Google Play page.");
+  if (url === null) throw new Error("Enter a public website, App Store, or Google Play link.");
   const products = await productsOf(ctx, owner);
   const same = products.find((product) => product.url === url);
-  if (same && same.status !== "failed") return same._id;
-  if (!same && products.length >= MAX_PRODUCTS) throw new Error(`You can have ${MAX_PRODUCTS} products. Remove one first.`);
+  const stalled = same?.status === "reading" && Date.now() - same.createdAt > STALLED_MS;
+  if (same && same.status !== "failed" && !stalled) return same._id;
+  if (!same && products.length >= MAX_PRODUCTS) throw new Error(`You can add up to ${MAX_PRODUCTS} products. Remove one first.`);
   await enforceRateLimit(ctx, "agent", owner);
   const now = Date.now();
   let productId = same?._id;
@@ -69,7 +64,7 @@ async function addFor(ctx: MutationCtx, owner: string, input: string): Promise<I
 async function searchFor(ctx: MutationCtx, owner: string, productId: Id<"products">): Promise<null> {
   requireSetUp();
   const product = await ownProduct(ctx, owner, productId);
-  if (product.status !== "ready") throw new Error("Wait until the page has been read.");
+  if (product.status !== "ready") throw new Error("Wait for the page to finish loading.");
   const now = Date.now();
   if (product.searchingSince !== undefined && now - product.searchingSince < STALLED_MS) return null;
   await enforceRateLimit(ctx, "agent", owner);
@@ -83,14 +78,14 @@ type MakeArgs = { productId: Id<"products">; kind: AgentKind; trendId?: Id<"tren
 async function makeFor(ctx: MutationCtx, owner: string, args: MakeArgs): Promise<Id<"agentPosts">> {
   requireSetUp();
   const product = await ownProduct(ctx, owner, args.productId);
-  if (product.status !== "ready") throw new Error("Wait until the page has been read.");
-  if (!KINDS_READY.includes(args.kind)) throw new Error("Videos can't be made yet. Choose an image set or a written post.");
+  if (product.status !== "ready") throw new Error("Wait for the page to finish loading.");
+  if (!KINDS_READY.includes(args.kind)) throw new Error("Video posts aren't available yet. Pick images or text.");
   const note = args.note?.trim();
-  if (note && note.length > MAX_NOTE) throw new Error(`Keep the note under ${MAX_NOTE} characters.`);
+  if (note && note.length > MAX_NOTE) throw new Error(`Notes can be up to ${MAX_NOTE} characters.`);
   let format = args.format;
   if (args.trendId) {
     const trend = await ctx.db.get("trends", args.trendId);
-    if (trend === null || trend.productId !== args.productId) throw new Error("That trend is gone. Pick another one.");
+    if (trend === null || trend.productId !== args.productId) throw new Error("That idea is no longer available. Pick another.");
     format = trend.format;
   }
   await enforceRateLimit(ctx, "agent", owner);
@@ -130,8 +125,8 @@ async function dropTrends(ctx: MutationCtx, productId: Id<"products">) {
   for (const trend of trends) await ctx.db.delete("trends", trend._id);
 }
 
-/** `now` comes from the caller, because a query that reads the clock is never served from cache. */
-async function overviewFor(ctx: QueryCtx, owner: string, now: number) {
+/** Says when each job started. `settleOverview` turns that into what was cut off, where the clock is. */
+async function overviewFor(ctx: QueryCtx, owner: string) {
   const products = await productsOf(ctx, owner);
   const posts = await ctx.db
     .query("agentPosts")
@@ -139,10 +134,9 @@ async function overviewFor(ctx: QueryCtx, owner: string, now: number) {
     .order("desc")
     .take(MAX_POSTS);
   return {
-    available: isSetUp(),
+    available: agentIsSetUp(),
     products: await Promise.all(
       products.map(async (product) => {
-        const stalled = product.status === "reading" && now - product.createdAt > STALLED_MS;
         const trends = await ctx.db
           .query("trends")
           .withIndex("by_product", (q) => q.eq("productId", product._id))
@@ -150,42 +144,43 @@ async function overviewFor(ctx: QueryCtx, owner: string, now: number) {
         return {
           _id: product._id,
           url: product.url,
-          status: stalled ? ("failed" as const) : product.status,
-          error: stalled ? STALLED : (product.error ?? null),
+          status: product.status,
+          error: product.error ?? null,
+          readingSince: product.createdAt,
           name: product.name ?? null,
           summary: product.summary ?? null,
           audience: product.audience ?? null,
-          searching: product.searchingSince !== undefined && now - product.searchingSince < STALLED_MS,
+          searchingSince: product.searchingSince ?? null,
           trendsAt: product.trendsAt ?? null,
           trendsError: product.trendsError ?? null,
           trends: trends.map(({ _id, title, why, angle, format, posts: found }) => ({ _id, title, why, angle, format, posts: found })),
         };
       }),
     ),
-    posts: posts.map((post) => {
-      const stalled = post.state === "making" && now - post.updatedAt > STALLED_MS;
-      return {
-        _id: post._id,
-        productId: post.productId,
-        trendId: post.trendId ?? null,
-        format: post.format,
-        kind: post.kind,
-        state: stalled ? ("failed" as const) : post.state,
-        error: stalled ? STALLED : (post.error ?? null),
-        draftId: post.draftId ?? null,
-        createdAt: post.createdAt,
-      };
-    }),
+    posts: posts.map((post) => ({
+      _id: post._id,
+      productId: post.productId,
+      trendId: post.trendId ?? null,
+      format: post.format,
+      kind: post.kind,
+      state: post.state,
+      error: post.error ?? null,
+      draftId: post.draftId ?? null,
+      updatedAt: post.updatedAt,
+    })),
   };
 }
 
 export const overview = query({
-  args: { now: v.number() },
-  handler: async (ctx, args) => {
+  args: {},
+  handler: async (ctx) => {
     const owner = await optionalOwner(ctx);
-    return owner === null ? null : await overviewFor(ctx, owner, args.now);
+    return owner === null ? null : await overviewFor(ctx, owner);
   },
 });
+
+/** Whether to show Ideas at all. */
+export const available = query({ args: {}, handler: async () => agentIsSetUp() });
 
 export const addProduct = mutation({
   args: { url: v.string() },
@@ -233,8 +228,8 @@ export const dismiss = mutation({
 // The MCP server has already verified who is calling, so these take the owner directly.
 
 export const overviewInternal = internalQuery({
-  args: { owner: v.string(), now: v.number() },
-  handler: async (ctx, args) => overviewFor(ctx, args.owner, args.now),
+  args: { owner: v.string() },
+  handler: async (ctx, args) => overviewFor(ctx, args.owner),
 });
 
 export const addProductInternal = internalMutation({
@@ -283,33 +278,31 @@ export const postForWork = internalQuery({
     if (post === null || post.state !== "making") return null;
     const product = await ctx.db.get("products", post.productId);
     if (product === null) return null;
-    const accounts = await ctx.db
-      .query("accounts")
-      .withIndex("by_owner", (q) => q.eq("owner", post.owner))
-      .take(20);
     return {
       post,
       product,
       trend: post.trendId ? await ctx.db.get("trends", post.trendId) : null,
       worked: await whatWorked(ctx, post.owner),
-      accountIds: accountsFor(post.kind, accounts).map((account) => account._id),
     };
   },
 });
 
-/** Sets money aside before work starts, so jobs running side by side can't pass the daily limit together. Null means the limit is reached. */
+/** Sets money aside before work starts, so jobs running side by side can't pass the daily limit together. A product that is gone, perhaps with its
+ * whole account, starts nothing. */
 export const reserve = internalMutation({
-  args: { owner: v.string(), usd: v.number() },
-  handler: async (ctx, args): Promise<string | null> => {
+  args: { productId: v.id("products"), usd: v.number() },
+  handler: async (ctx, args): Promise<{ day: string } | { refused: "limit" | "gone" }> => {
+    const owner = (await ctx.db.get("products", args.productId))?.owner;
+    if (owner === undefined) return { refused: "gone" };
     const day = dayKey(Date.now());
     const row = await ctx.db
       .query("agentSpend")
-      .withIndex("by_owner_and_day", (q) => q.eq("owner", args.owner).eq("day", day))
+      .withIndex("by_owner_and_day", (q) => q.eq("owner", owner).eq("day", day))
       .unique();
-    if ((row?.usd ?? 0) + args.usd > dailyLimit()) return null;
-    if (row === null) await ctx.db.insert("agentSpend", { owner: args.owner, day, usd: args.usd });
+    if ((row?.usd ?? 0) + args.usd > dailyLimit()) return { refused: "limit" };
+    if (row === null) await ctx.db.insert("agentSpend", { owner, day, usd: args.usd });
     else await ctx.db.patch("agentSpend", row._id, { usd: row.usd + args.usd });
-    return day;
+    return { day };
   },
 });
 
@@ -381,13 +374,43 @@ export const saveTrends = internalMutation({
   },
 });
 
-export const savePost = internalMutation({
-  args: { agentPostId: v.id("agentPosts"), result: v.union(v.object({ error: v.string() }), v.object({ draftId: v.id("drafts") })) },
-  handler: async (ctx, { agentPostId, result }) => {
+export const failPost = internalMutation({
+  args: { agentPostId: v.id("agentPosts"), error: v.string() },
+  handler: async (ctx, { agentPostId, error }) => {
     const post = await ctx.db.get("agentPosts", agentPostId);
-    if (post === null) return null;
-    if ("error" in result) await ctx.db.patch("agentPosts", agentPostId, { state: "failed", error: result.error, updatedAt: Date.now() });
-    else await ctx.db.patch("agentPosts", agentPostId, { state: "ready", draftId: result.draftId, error: undefined, updatedAt: Date.now() });
+    if (post?.state === "making") await ctx.db.patch("agentPosts", agentPostId, { state: "failed", error, updatedAt: Date.now() });
     return null;
+  },
+});
+
+/**
+ * Saves a finished post as a draft. Making one takes minutes, so what it belongs to is checked again here, in the
+ * same step that creates the draft. Returns false when the post, its product or the whole account is gone.
+ */
+export const finishPost = internalMutation({
+  args: {
+    agentPostId: v.id("agentPosts"),
+    title: v.string(),
+    text: v.string(),
+    platformText: v.record(v.string(), v.string()),
+    mediaIds: v.array(v.string()),
+  },
+  handler: async (ctx, args): Promise<boolean> => {
+    const post = await ctx.db.get("agentPosts", args.agentPostId);
+    if (post === null || post.state !== "making" || (await ctx.db.get("products", post.productId)) === null) return false;
+    const accounts = await ctx.db
+      .query("accounts")
+      .withIndex("by_owner", (q) => q.eq("owner", post.owner))
+      .take(20);
+    const draftId = await saveFor(ctx, post.owner, {
+      title: args.title,
+      text: args.text,
+      platformText: args.platformText,
+      accountIds: accountsFor(post.kind, accounts).map((account) => account._id),
+      // saveFor replaces these with the server's own record of each upload.
+      media: args.mediaIds.map((storageId) => ({ storageId, kind: "image" as const, mimeType: "", byteSize: 0 })),
+    });
+    await ctx.db.patch("agentPosts", post._id, { state: "ready", draftId, error: undefined, updatedAt: Date.now() });
+    return true;
   },
 });

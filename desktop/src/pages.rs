@@ -4,7 +4,7 @@ use rune::{El, col, el, row, text, text_input};
 use serde_json::{Value as Json, json};
 
 use crate::backend::{AuthState, Cmd};
-use crate::{App, DraftEdit, Tab, fmt, home, media, preview, theme, ui};
+use crate::{App, DraftEdit, Tab, fmt, home, ideas, media, preview, theme, ui};
 
 pub(crate) fn open(url: String) -> impl Fn(&mut App, &mut rune::Tx) {
     move |s, tx| {
@@ -26,10 +26,21 @@ fn platform_chips(prefix: &str, current: &str, set: fn(&mut App, String)) -> El 
 }
 
 fn view_switch(s: &App) -> El {
-    row()
+    let switch = row()
         .gap(8.0)
-        .child(ui::chip("posts-published", "Published", !s.show_drafts).on_press(|s: &mut App| s.show_drafts = false))
-        .child(ui::chip("posts-drafts", "Drafts", s.show_drafts).on_press(|s: &mut App| s.show_drafts = true))
+        .child(ui::chip("posts-published", "Published", !s.show_drafts && !s.show_ideas).on_press(|s: &mut App| {
+            s.show_drafts = false;
+            s.show_ideas = false;
+        }))
+        .child(ui::chip("posts-drafts", "Drafts", s.show_drafts && !s.show_ideas).on_press(|s: &mut App| {
+            s.show_drafts = true;
+            s.show_ideas = false;
+        }))
+;
+    if !ideas::available(s) {
+        return switch;
+    }
+    switch.child(ui::chip("posts-ideas", "Ideas", s.show_ideas).on_press(|s: &mut App| s.show_ideas = true))
 }
 
 pub fn draft_json(edit: &DraftEdit) -> Json {
@@ -105,6 +116,9 @@ fn cleanup(s: &App) -> El {
 }
 
 pub fn posts(s: &App) -> El {
+    if s.show_ideas {
+        return ideas::view(s, view_switch(s));
+    }
     if s.show_drafts {
         return drafts(s);
     }

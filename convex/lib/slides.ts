@@ -62,18 +62,23 @@ function wrap(text: string, size: number, width: number): string[] | null {
   return line ? [...lines, line] : lines;
 }
 
-/** The largest size, from 92 down to 44, at which the text fits. */
-export function layout(text: string, width: number): { size: number; lines: string[] } {
+/** The largest size, from 92 down to 44, at which the text fits on a slide, or null when it is too long. */
+export function layout(text: string): { size: number; lines: string[] } | null {
+  const width = SLIDE_SIZE.width - MARGIN * 2;
+  const words = withoutEmoji(text);
+  if (!words) return null;
   for (let size = 92; size >= 44; size -= 4) {
-    const lines = wrap(text, size, width);
+    const lines = wrap(words, size, width);
     if (lines !== null && lines.length <= MAX_LINES && lines.length * size * 1.16 <= SLIDE_SIZE.height * 0.5) return { size, lines };
   }
-  throw new Error("A slide's text is too long.");
+  return null;
 }
 
 export async function drawSlide(text: string, picture: { base64: string; mimeType: string }): Promise<Uint8Array<ArrayBuffer>> {
   const { width, height } = SLIDE_SIZE;
-  const { size, lines } = layout(withoutEmoji(text), width - MARGIN * 2);
+  const fitted = layout(text);
+  if (fitted === null) throw new Error("A slide's text doesn't fit.");
+  const { size, lines } = fitted;
   const step = size * 1.16;
   const block = lines.length * step;
   const top = height - MARGIN - block;

@@ -299,6 +299,36 @@ fn tools_schema() -> Json {
             }
         },
         {
+            "name": "studio_get_agent",
+            "description": "The marketing agent's products, the trends it found for each (with links and view counts of the real posts behind them), and the posts it made or is making. A post with state ready has a draftId: open it with studio_open_draft. Call again to follow work in progress.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "studio_add_product",
+            "description": "Gives the marketing agent a product to promote, from a public website, App Store or Google Play link. It reads the page, then looks for trends, which takes a minute or two. Follow it with studio_get_agent.",
+            "inputSchema": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"], "additionalProperties": false }
+        },
+        {
+            "name": "studio_find_trends",
+            "description": "Looks again for posts doing well in a product's niche and replaces its trends.",
+            "inputSchema": { "type": "object", "properties": { "product_id": { "type": "string" } }, "required": ["product_id"], "additionalProperties": false }
+        },
+        {
+            "name": "studio_make_post",
+            "description": "Makes a post for a product and saves it as a draft. Nothing is posted: only publish or schedule it once the person approves. kind images makes a slide set for Instagram, Facebook and LinkedIn; kind text writes separate posts for X, LinkedIn and Facebook. People in the pictures are AI generated, so remind the person to label the post where the network asks for it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "product_id": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["images", "text"] },
+                    "trend_id": { "type": "string", "description": "A trend from studio_get_agent to follow." },
+                    "note": { "type": "string", "description": "Anything the person wants mentioned or avoided." }
+                },
+                "required": ["product_id", "kind"],
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "studio_schedule_draft",
             "description": "Schedules the active (or named) draft to publish automatically at a future ISO-8601 timestamp (e.g. '2026-11-23T15:00:00Z'), or pass null to cancel its schedule.",
             "inputSchema": {
@@ -379,6 +409,15 @@ async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot
             }
         }
         _ => Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found." } })),
+    }
+}
+
+/// Starts one of the marketing agent's jobs. The work goes on in the background, so this returns at once.
+async fn agent_request(client: &mut ConvexClient, name: &str, args: Json) -> Result<Json, String> {
+    let res = client.mutation(name, backend::args_of(&args.to_string())).await.map_err(|_| "That didn't go through. Try again.".to_string())?;
+    match backend::failure(&res) {
+        Some(error) => Err(error),
+        None => Ok(json!({ "started": true, "note": "Follow it with studio_get_agent." })),
     }
 }
 
@@ -609,6 +648,36 @@ async fn call_tool(
                 return Err(err);
             }
             Ok(json!({ "updated": true, "video_id": video_id }))
+        }
+        "studio_get_agent" => {
+            let res = client
+                .query("agent:overview", backend::args_of(&"{}"))
+                .await
+                .map_err(|_| "Could not read the agent's work.".to_string())?;
+            match res {
+                FunctionResult::Value(value) => Ok(Json::from(value)),
+                other => Err(backend::failure(&other).unwrap_or_else(|| "Could not read the agent's work.".into())),
+            }
+        }
+        "studio_add_product" => {
+            let url = args.get("url").and_then(Json::as_str).ok_or("url is required.")?;
+            agent_request(&mut client, "agent:addProduct", json!({ "url": url })).await
+        }
+        "studio_find_trends" => {
+            let id = args.get("product_id").and_then(Json::as_str).ok_or("product_id is required.")?;
+            agent_request(&mut client, "agent:findTrends", json!({ "productId": id })).await
+        }
+        "studio_make_post" => {
+            let id = args.get("product_id").and_then(Json::as_str).ok_or("product_id is required.")?;
+            let kind = args.get("kind").and_then(Json::as_str).ok_or("kind is required.")?;
+            let mut payload = json!({ "productId": id, "kind": kind });
+            if let Some(trend) = args.get("trend_id").and_then(Json::as_str) {
+                payload["trendId"] = json!(trend);
+            }
+            if let Some(note) = args.get("note").and_then(Json::as_str) {
+                payload["note"] = json!(note);
+            }
+            agent_request(&mut client, "agent:make", payload).await
         }
         _ => Err(format!("Unknown tool: {name}")),
     }

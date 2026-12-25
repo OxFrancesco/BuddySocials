@@ -51,8 +51,11 @@ export const MAX_NOTE = 500;
 /** Slides are 4:5, the tallest shape an Instagram image can have. A video's opening frame is 9:16. */
 export const SLIDE_SIZE = { width: 1080, height: 1350 } as const;
 
+/** What reading one page and searching LinkedIn once cost, which their answers don't say. Rounded up. */
+export const PAGE_USD = 0.003;
+export const POST_SEARCH_USD = 0.007;
 /** What each step is assumed to cost before it runs, in US dollars. The real cost replaces it afterwards. */
-export const ESTIMATED_USD = { research: 0.05, trends: 0.05, text: 0.03, images: 0.25, video: 0.4 } as const;
+export const ESTIMATED_USD = { research: 0.05, trends: 0.08, text: 0.03, images: 0.25, video: 0.4 } as const;
 export const DEFAULT_DAILY_USD = 3;
 
 /** A public web page address, tidied, or null when it isn't one. */
@@ -83,6 +86,35 @@ export function accountsFor<T extends Account>(kind: AgentKind, accounts: readon
   return accounts.filter(
     (account) => CAN_POST.includes(account.platform) && KIND_PLATFORMS[kind].includes(account.platform) && postingIssues(account, "ready", media).length === 0,
   );
+}
+
+/** Work that hasn't ended after this long was cut off part way. */
+export const STALLED_MS = 15 * 60_000;
+export const STALLED = "Stopped before finishing. Try again.";
+
+type Overview = {
+  products: { status: "reading" | "ready" | "failed"; error: string | null; readingSince: number; searchingSince: number | null }[];
+  posts: { state: "making" | "ready" | "failed"; error: string | null; updatedAt: number }[];
+};
+
+/**
+ * Marks work that was cut off as failed. The server sends when each job started and the caller brings the
+ * clock, so the query itself never depends on the time and stays cached.
+ */
+export function settleOverview<T extends Overview>(
+  view: T,
+  now: number,
+): Omit<T, "products" | "posts"> & { products: (T["products"][number] & { searching: boolean })[]; posts: T["posts"] } {
+  const late = (since: number) => now - since > STALLED_MS;
+  return {
+    ...view,
+    products: view.products.map((product) => ({
+      ...product,
+      ...(product.status === "reading" && late(product.readingSince) ? { status: "failed" as const, error: STALLED } : {}),
+      searching: product.searchingSince !== null && !late(product.searchingSince),
+    })) as (T["products"][number] & { searching: boolean })[],
+    posts: view.posts.map((post) => (post.state === "making" && late(post.updatedAt) ? { ...post, state: "failed" as const, error: STALLED } : post)) as T["posts"],
+  };
 }
 
 /** "1.4M", "24K", "900". */

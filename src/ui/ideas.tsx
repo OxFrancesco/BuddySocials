@@ -5,17 +5,17 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { KIND_LABEL, MAX_PRODUCTS, shortCount, type AgentKind } from "@shared/agent";
+import { KIND_LABEL, MAX_PRODUCTS, settleOverview, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
 import { api } from "../../convex/_generated/api";
-import { useHour } from "@/lib/hooks";
+import { useNow } from "@/lib/hooks";
 import { color, font } from "@/theme";
 import { Button } from "./button";
 import { Chips } from "./chips";
 import { PlatformLogo } from "./platform-logo";
 import { Body, Display, Label } from "./text";
 
-type Overview = NonNullable<FunctionReturnType<typeof api.agent.overview>>;
+type Overview = ReturnType<typeof settleOverview<NonNullable<FunctionReturnType<typeof api.agent.overview>>>>;
 type Product = Overview["products"][number];
 type Trend = Product["trends"][number];
 type AgentPost = Overview["posts"][number];
@@ -56,8 +56,8 @@ function AddProduct({ onAdded }: { onAdded: (id: string) => void }) {
     <View style={{ gap: 12 }}>
       <TextInput
         testID="product-url"
-        accessibilityLabel="Link to your website or app"
-        placeholder="Link to your website or app"
+        accessibilityLabel="Website or app link"
+        placeholder="Website or app link"
         placeholderTextColor={color.faint}
         value={url}
         onChangeText={setUrl}
@@ -124,7 +124,7 @@ function TrendCard({ product, trend, making }: { product: Product; trend: Trend;
 function MadePost({ post, title }: { post: AgentPost; title: string }) {
   const dismiss = useMutation(api.agent.dismiss);
   const ready = post.state === "ready" && post.draftId !== null;
-  const state = post.state === "making" ? "Making it now" : post.state === "failed" ? (post.error ?? "This one failed.") : "Ready to review";
+  const state = post.state === "making" ? "Making post" : post.state === "failed" ? (post.error ?? "Failed") : "Draft ready";
   return (
     <Pressable
       testID={`made-${post._id}`}
@@ -151,11 +151,11 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
   const again = useMutation(api.agent.addProduct);
   const name = product.name ?? hostOf(product.url);
   const confirmRemove = () =>
-    Alert.alert(`Remove ${name}?`, "Its ideas go too. Posts already made stay in Drafts.", [
+    Alert.alert(`Remove ${name}?`, "Its ideas will be removed. Saved drafts stay in Drafts.", [
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => void ask(remove({ productId: product._id })) },
     ]);
-  const waiting = product.status === "reading" ? "Reading the page" : product.searching ? "Looking for posts that are doing well" : null;
+  const waiting = product.status === "reading" ? "Reading the page" : product.searching ? "Finding popular posts" : null;
   const problem = product.status === "failed" ? product.error : product.trendsError;
   return (
     <View style={{ gap: 16 }}>
@@ -176,26 +176,27 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
       {product.trends.map((trend) => (
         <TrendCard key={trend._id} product={product} trend={trend} making={posts.filter((post) => post.trendId === trend._id && post.state === "making").map((post) => post.kind)} />
       ))}
-      {waiting ? null : (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+        {waiting ? null : (
           <Button
             testID="find-trends"
             size="sm"
             variant="outline"
-            label={product.status === "failed" ? "Try again" : "Look again"}
+            label={product.status === "failed" ? "Try again" : "Refresh ideas"}
             onPress={() => void ask(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
           />
-          <Button testID="remove-product" size="sm" variant="ghost" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={confirmRemove} />
-        </View>
-      )}
+        )}
+        <Button testID="remove-product" size="sm" variant="ghost" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={confirmRemove} />
+      </View>
     </View>
   );
 }
 
 /** What the marketing agent found and made. A finished post opens as a draft, where it is approved, scheduled or deleted. */
 export function Ideas({ visible }: { visible: boolean }) {
-  const now = useHour();
-  const data = useQuery(api.agent.overview, visible ? { now } : "skip");
+  const now = useNow();
+  const loaded = useQuery(api.agent.overview, visible ? {} : "skip");
+  const data = loaded ? settleOverview(loaded, now) : null;
   const [chosen, setChosen] = useState<string | null>(null);
   if (!visible || !data) return null;
   const product = data.products.find((item) => item._id === chosen) ?? data.products[0] ?? null;

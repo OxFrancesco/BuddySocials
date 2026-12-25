@@ -1,5 +1,5 @@
 import { Effect, Schedule, Schema } from "effect";
-import type { TrendPlatform } from "../../shared/agent";
+import { productUrl, type TrendPlatform } from "../../shared/agent";
 import { agentKey } from "./agentKeys";
 
 /** Reading product pages and finding public posts, through Context.dev and Exa. */
@@ -11,7 +11,10 @@ export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
 }) {}
 
 const fail = (message: string, retryable = false) => new AgentError({ message, retryable });
+const UNAVAILABLE = "Ideas are temporarily unavailable. Try again later.";
+const BUSY = "Couldn't finish that right now. Try again in a few minutes.";
 
+/** `service` is only for our own logs. */
 type JsonRequest = { url: string; service: string; headers: Record<string, string>; body: unknown; timeoutMs: number; retry: boolean };
 
 /** Posts JSON and returns the decoded answer. Only requests that are safe to repeat set `retry`. */
@@ -27,11 +30,11 @@ export const postJson = <S extends Schema.Constraint>(schema: S, request: JsonRe
       const text = await response.text();
       if (response.ok) return JSON.parse(text) as unknown;
       console.error(request.service, response.status, text.slice(0, 500));
-      if (response.status === 402) throw fail(`${request.service} is out of credit.`);
-      if (response.status === 401 || response.status === 403) throw fail(`${request.service} refused the request.`);
-      throw fail(`${request.service} didn't answer. Try again in a few minutes.`, response.status === 429 || response.status >= 500);
+      if ([401, 402, 403].includes(response.status)) throw fail(UNAVAILABLE);
+      throw fail(BUSY, response.status === 429 || response.status >= 500);
     },
-    catch: (error) => (error instanceof AgentError ? error : fail(`${request.service} didn't answer. Try again in a few minutes.`, true)),
+    // A request that timed out may still have run and been charged for, so it isn't sent again.
+    catch: (error) => (error instanceof AgentError ? error : fail(BUSY, !(error instanceof Error && /^(Timeout|Abort)Error$/.test(error.name)))),
   });
   const sent = request.retry
     ? once.pipe(Effect.retry({ times: 2, while: (error) => error.retryable, schedule: Schedule.exponential("1 second").pipe(Schedule.jittered) }))
@@ -41,7 +44,7 @@ export const postJson = <S extends Schema.Constraint>(schema: S, request: JsonRe
       Schema.decodeUnknownEffect(schema)(value).pipe(
         Effect.mapError((error) => {
           console.error(request.service, "unexpected answer", String(error).slice(0, 500));
-          return fail(`${request.service} sent something unexpected. Try again.`, true);
+          return fail("Got an unexpected response. Try again.");
         }),
       ),
     ),
@@ -51,7 +54,7 @@ export const postJson = <S extends Schema.Constraint>(schema: S, request: JsonRe
 const scrape = <S extends Schema.Constraint>(schema: S, body: Record<string, unknown>) =>
   Effect.suspend(() => {
     const key = agentKey("CONTEXT_DEV_API_KEY");
-    if (key === null) return Effect.fail(fail("Page reading isn't set up on this server."));
+    if (key === null) return Effect.fail(fail("Ideas aren't available yet."));
     return postJson(schema, {
       url: "https://api.context.dev/v1/web/scrape",
       service: "Page reading",
@@ -86,7 +89,7 @@ export type ProductPage = { text: string; images: string[] };
 const MAX_PAGE_TEXT = 24_000;
 /** Image models take JPEG, PNG and WebP. Logos, badges and icons say nothing about the product. */
 const usableImage = (url: string) =>
-  /^https:\/\//.test(url) && !/\.(svg|gif|ico)(\?|$)/i.test(url) && !/logo|badge|icon|avatar|favicon|sprite/i.test(url);
+  /^https:\/\//.test(url) && productUrl(url) !== null && !/\.(svg|gif|ico)(\?|$)/i.test(url) && !/logo|badge|icon|avatar|favicon|sprite/i.test(url);
 
 /** Apple's links end in the size to send, so a larger one is asked for by name. */
 const largeAppleImage = (url: string) => url.replace(/\/\d+x\d+bb\.(jpg|png|webp)$/, "/1290x2796bb.jpg");
@@ -94,13 +97,13 @@ const largeAppleImage = (url: string) => url.replace(/\/\d+x\d+bb\.(jpg|png|webp
 export const readProductPage = Effect.fn("Agent.readProductPage")(function* (url: string) {
   if (/^https:\/\/apps\.apple\.com\//.test(url)) {
     const { parsed } = yield* scrape(AppStorePage, { url, formats: { parse: true }, parseParams: { type: "prebuilt", parser: "app-store" } });
-    if (parsed.data === null) return yield* fail("That App Store page couldn't be read. Check the link.");
+    if (parsed.data === null) return yield* fail("Couldn't read that App Store page. Check the link.");
     const { name, description, screenshot_urls } = parsed.data;
-    return { text: `${name ?? ""}\n\n${description ?? ""}`.slice(0, MAX_PAGE_TEXT), images: screenshot_urls.map(largeAppleImage).slice(0, 8) } satisfies ProductPage;
+    return { text: `${name ?? ""}\n\n${description ?? ""}`.slice(0, MAX_PAGE_TEXT), images: screenshot_urls.filter(usableImage).map(largeAppleImage).slice(0, 8) } satisfies ProductPage;
   }
   const page = yield* scrape(Page, { url, formats: { markdown: true, images: true } });
   const text = [page.metadata?.title, page.metadata?.description, page.markdown.data].filter(Boolean).join("\n\n").slice(0, MAX_PAGE_TEXT);
-  if (text.trim().length < 80) return yield* fail("There isn't enough text on that page to learn from. Try another page of the site.");
+  if (text.trim().length < 80) return yield* fail("That page has too little text. Try another page.");
   const images = [page.metadata?.image, ...(page.images.data ?? []).map((image) => image.url)].filter((image): image is string => typeof image === "string" && usableImage(image));
   return { text, images: [...new Set(images)].slice(0, 8) } satisfies ProductPage;
 });
@@ -168,6 +171,23 @@ const ExaResults = Schema.Struct({
     }),
   ),
 });
+
+const HOSTS: Record<TrendPlatform, RegExp> = {
+  tiktok: /(^|\.)tiktok\.com$/,
+  instagram: /(^|\.)instagram\.com$/,
+  youtube: /(^|\.)youtube\.com$/,
+  linkedin: /(^|\.)linkedin\.com$/,
+};
+
+/** People open these links, so each has to be a secure one on the network it claims to be from. */
+function onNetwork(post: FoundPost): boolean {
+  try {
+    const { protocol, hostname } = new URL(post.url);
+    return protocol === "https:" && HOSTS[post.platform].test(hostname);
+  } catch {
+    return false;
+  }
+}
 
 const caption = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 400);
 
@@ -240,9 +260,7 @@ const youtube = Effect.fn("Agent.youtube")(function* (search: string) {
   return readYouTubeSearch(page.markdown.data ?? "");
 });
 
-const linkedin = Effect.fn("Agent.linkedin")(function* (search: string, now: number) {
-  const key = agentKey("EXA_API_KEY");
-  if (key === null) return [];
+const linkedin = Effect.fn("Agent.linkedin")(function* (search: string, now: number, key: string) {
   const { results } = yield* postJson(ExaResults, {
     url: "https://api.exa.ai/search",
     service: "Post search",
@@ -272,11 +290,12 @@ const RECENT_MS = 180 * 86_400_000;
  * all of them being down does.
  */
 export const findPosts = Effect.fn("Agent.findPosts")(function* (searches: readonly string[], now: number) {
-  const jobs = searches.flatMap((search) => [tiktok(search), instagram(search), youtube(search), linkedin(search, now)]);
+  const exa = agentKey("EXA_API_KEY");
+  const jobs = searches.flatMap((search) => [tiktok(search), instagram(search), youtube(search), ...(exa === null ? [] : [linkedin(search, now, exa)])]);
   const [lists, failures] = yield* Effect.partition(jobs, (job) => job, { concurrency: 4 });
-  if (lists.length === 0) return yield* failures[0] ?? fail("No posts were found.");
-  const recent = lists.flat().filter((post) => post.postedAt === undefined || now - post.postedAt < RECENT_MS);
-  if (recent.length === 0) return yield* fail("No recent posts were found for this niche. Try again later.");
+  if (lists.length === 0) return yield* failures[0] ?? fail("No posts found. Try again later.");
+  const recent = lists.flat().filter(onNetwork).filter((post) => post.postedAt === undefined || now - post.postedAt < RECENT_MS);
+  if (recent.length === 0) return yield* fail("No recent posts found for this topic. Try again later.");
   const byUrl = new Map(recent.map((post) => [post.url, post]));
   const counts = new Map<string, number>();
   return [...byUrl.values()]

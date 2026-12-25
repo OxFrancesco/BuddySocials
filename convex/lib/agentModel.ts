@@ -22,14 +22,14 @@ const Pictures = Schema.Struct({
 const headers = Effect.suspend(() => {
   const key = agentKey("OPENROUTER_API_KEY");
   return key === null
-    ? Effect.fail(new AgentError({ message: "Writing isn't set up on this server.", retryable: false }))
+    ? Effect.fail(new AgentError({ message: "Ideas aren't available yet.", retryable: false }))
     : Effect.succeed({ authorization: `Bearer ${key}`, "x-title": "BuddySocials" });
 });
 
 /** Asks the writer for an answer shaped like `schema`. `system` holds our rules; `material` holds text from the web. */
 export const write = <S extends Schema.Constraint>(schema: S, name: string, system: string, material: string) =>
   Effect.gen(function* () {
-    const { schema: shape, definitions } = Schema.toJsonSchemaDocument(schema);
+    const { schema: shape, definitions } = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" });
     const answer = yield* postJson(Completion, {
       url: "https://openrouter.ai/api/v1/chat/completions",
       service: "The writer",
@@ -50,7 +50,7 @@ export const write = <S extends Schema.Constraint>(schema: S, name: string, syst
       timeoutMs: 120_000,
       retry: true,
     });
-    const unreadable = new AgentError({ message: "The writer sent something unreadable. Try again.", retryable: true });
+    const unreadable = new AgentError({ message: "Couldn't generate the post. Try again.", retryable: true });
     const content = answer.choices[0]?.message.content;
     if (!content) return yield* unreadable;
     const value = yield* Effect.try({ try: () => JSON.parse(content) as unknown, catch: () => unreadable }).pipe(
@@ -78,6 +78,8 @@ export const paint = Effect.fn("Agent.paint")(function* (prompt: string, shape: 
     retry: false,
   });
   const picture = answer.data[0];
-  if (!picture?.b64_json) return yield* new AgentError({ message: "No picture came back. Try again.", retryable: true });
-  return { base64: picture.b64_json, mimeType: picture.media_type ?? "image/png", usd: answer.usage?.cost ?? null };
+  const mimeType = picture?.media_type ?? "image/png";
+  // The slide maker reads these two formats only.
+  if (!picture?.b64_json || !/^image\/(png|jpeg)$/.test(mimeType)) return yield* new AgentError({ message: "Couldn't generate an image. Try again.", retryable: false });
+  return { base64: picture.b64_json, mimeType, usd: answer.usage?.cost ?? null };
 });

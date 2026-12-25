@@ -1,10 +1,11 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { AGENT_KINDS, FORMATS, type AgentKind, type Format } from "../shared/agent";
+import { AGENT_KINDS, FORMATS, settleOverview, type AgentKind, type Format } from "../shared/agent";
 import { YOUTUBE_VISIBILITIES, type YoutubeVisibility } from "../shared/drafts";
 import { isPlatform, type Platform } from "../shared/platforms";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { httpAction, type ActionCtx } from "./_generated/server";
+import { agentIsSetUp } from "./lib/agentKeys";
 import { emailMayUseApp } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 
@@ -347,6 +348,9 @@ const TOOLS = [
   },
 ] as const;
 
+/** Left out of the list until the agent is set up on this server. */
+const AGENT_TOOLS: ReadonlySet<string> = new Set(["get_agent", "add_product", "find_trends", "make_post"]);
+
 function text(value: unknown): string {
   if (typeof value !== "string") throw new Error("text must be a string.");
   return value;
@@ -558,7 +562,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       return await ctx.runQuery(internal.dashboard.overviewInternal, { owner, today, days });
     }
     case "get_agent": {
-      const view = await ctx.runQuery(internal.agent.overviewInternal, { owner, now: Date.now() });
+      const view = settleOverview(await ctx.runQuery(internal.agent.overviewInternal, { owner }), Date.now());
       return {
         available: view.available,
         products: view.products.map(({ _id, trends, ...product }) => ({ product_id: _id, ...product, trends: trends.map(({ _id: trendId, ...trend }) => ({ trend_id: trendId, ...trend })) })),
@@ -639,7 +643,7 @@ async function answer(ctx: ActionCtx, owner: string, message: RpcRequest): Promi
     case "ping":
       return { jsonrpc: "2.0", id, result: {} };
     case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
+      return { jsonrpc: "2.0", id, result: { tools: agentIsSetUp() ? TOOLS : TOOLS.filter((tool) => !AGENT_TOOLS.has(tool.name)) } };
     case "tools/call": {
       const name = typeof params["name"] === "string" ? params["name"] : "";
       try {

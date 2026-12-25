@@ -8,6 +8,7 @@ mod config;
 mod dither;
 mod fmt;
 mod home;
+mod ideas;
 mod media;
 mod pages;
 mod preview;
@@ -227,6 +228,14 @@ pub struct App {
     pub posts_filter: String,
     /// The Posts tab shows what is published or what is still a draft.
     pub show_drafts: bool,
+    /// The Posts tab shows the marketing agent instead of either list.
+    pub show_ideas: bool,
+    /// The link being typed for a new product.
+    pub product_url: TextEdit,
+    /// The product shown in Ideas, "new" while adding one, or None for the newest.
+    pub product: Option<String>,
+    /// Set after the first press on "Remove"; the second press removes that product.
+    pub confirm_remove_product: Option<String>,
     pub draft: Option<DraftEdit>,
     /// Embedded Claude Code Studio state.
     pub studio: studio::StudioState,
@@ -321,6 +330,7 @@ impl App {
             QuerySpec::new("comments:list", self.inbox_args()),
             QuerySpec::new("drafts:list", json!({})),
             QuerySpec::new("media:cleanup", json!({})),
+            QuerySpec::new("agent:overview", json!({})),
         ];
         for widget in self.query("layouts:get", json!({})).and_then(Json::as_array).into_iter().flatten() {
             wanted.extend(home::queries_for(widget, &today, self.hour()));
@@ -344,6 +354,10 @@ fn init() -> App {
         wanted: Vec::new(),
         posts_filter: "all".into(),
         show_drafts: false,
+        show_ideas: false,
+        product_url: TextEdit::new(""),
+        product: None,
+        confirm_remove_product: None,
         draft: None,
         studio: studio::StudioState::new(),
         inbox_open_only: true,
@@ -815,6 +829,7 @@ fn main() {
             ("drafts", |s| {
                 s.tab = Tab::Posts;
                 s.show_drafts = true;
+                s.show_ideas = false;
                 preview::sync(s, true);
             }),
             ("draft-editor", studio::sample_scene),
@@ -836,6 +851,18 @@ fn main() {
             ("chart-hover", |s| {
                 let first = s.query("layouts:get", json!({})).and_then(Json::as_array).and_then(|widgets| widgets.iter().find(|w| w["type"] == "mix")).and_then(|w| w["id"].as_str()).map(str::to_string);
                 s.hover = first.map(|id| (id, 0.3));
+            }),
+            ("ideas", |s| {
+                s.tab = Tab::Posts;
+                s.show_ideas = true;
+                let key = QuerySpec::new("agent:overview", json!({})).key();
+                s.data.insert(key, ideas::sample());
+            }),
+            ("ideas-empty", |s| {
+                s.tab = Tab::Posts;
+                s.show_ideas = true;
+                let key = QuerySpec::new("agent:overview", json!({})).key();
+                s.data.insert(key, json!({ "available": true, "products": [], "posts": [] }));
             }),
             ("inbox", |s| s.tab = Tab::Inbox),
             ("goals", |s| s.tab = Tab::Goals),

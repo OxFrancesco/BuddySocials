@@ -152,7 +152,8 @@ async function cancelJob(ctx: MutationCtx, jobId: Id<"_scheduled_functions"> | u
   }
 }
 
-async function saveFor(
+/** Creates or updates a draft for `owner`, checking every account and file against them. */
+export async function saveFor(
   ctx: MutationCtx,
   owner: string,
   args: {

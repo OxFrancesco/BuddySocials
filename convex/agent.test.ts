@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test";
 import { convexTest } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { receipt } from "../shared/files";
-import { productUrl } from "../shared/agent";
+import { productUrl, settleOverview } from "../shared/agent";
 
 const modules = {
   "./_generated/api.js": () => import("./_generated/api"),
@@ -11,15 +11,23 @@ const modules = {
   "./agentWork.ts": () => import("./agentWork"),
   "./drafts.ts": () => import("./drafts"),
   "./media.ts": () => import("./media"),
+  "./compliance.ts": () => import("./compliance"),
 };
 
 // Its types need Vite, which this project doesn't have, so the name is kept from the type checker.
 const RATE_LIMITER_TEST: string = "@convex-dev/rate-limiter/test";
 const { register: registerRateLimiter } = (await import(RATE_LIMITER_TEST)) as { register: (t: unknown) => void };
 
+// Each request schedules its work, which the tests run by hand. With fake timers the scheduled copy never starts.
+beforeAll(() => void jest.useFakeTimers());
+afterAll(() => void jest.useRealTimers());
+
 const realFetch = globalThis.fetch;
 const SECRET = "test-secret";
 let modelCalls = 0;
+let webCalls = 0;
+/** Runs while the writer is working, to change things under it. */
+let meanwhile: (() => Promise<unknown>) | null = null;
 
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const ANSWERS: Record<string, unknown> = {
@@ -39,6 +47,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
   if (url.includes("cdn.jsdelivr.net")) return realFetch(input, init);
   if (url.includes("context.dev")) {
+    webCalls++;
     if (body.parseParams?.parser === "tiktok-feed") {
       const video = { url: "https://www.tiktok.com/@a/video/1", caption: "I missed a day", posted_at: new Date().toISOString(), view_count: 9000, like_count: 10, author: { username: "a" }, is_ad: false };
       return Response.json({ parsed: { data: { videos: [video, { ...video, url: "https://www.tiktok.com/@old/video/2", posted_at: "2024-01-01T00:00:00Z", view_count: 9e6 }] } } });
@@ -48,6 +57,8 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   }
   if (url.includes("/chat/completions")) {
     modelCalls++;
+    expect(JSON.stringify(body.response_format)).not.toContain('"additionalProperties":true');
+    await meanwhile?.();
     return Response.json({ choices: [{ message: { content: JSON.stringify(ANSWERS[body.response_format.json_schema.name]) } }], usage: { cost: 0.01 } });
   }
   if (url.includes("openrouter.ai/api/v1/images")) return Response.json({ data: [{ b64_json: PIXEL, media_type: "image/png" }], usage: { cost: 0.04 } });
@@ -61,6 +72,8 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
 
 beforeEach(() => {
   modelCalls = 0;
+  webCalls = 0;
+  meanwhile = null;
   globalThis.fetch = fakeFetch as typeof fetch;
   Object.assign(process.env, { OPENROUTER_API_KEY: "k", CONTEXT_DEV_API_KEY: "k", MEDIA_URL: "https://files.test", MEDIA_SECRET: SECRET });
 });
@@ -86,14 +99,14 @@ async function setUp() {
 
 test("a link becomes trends backed by real posts, then an image set that waits as a draft", async () => {
   const { t, me, productId } = await setUp();
-  let view = (await me.query(api.agent.overview, { now: Date.now() }))!;
-  expect(view.products[0]).toMatchObject({ name: "Tidepool", url: "https://tidepool.app/", status: "ready", searching: false, trendsError: null });
+  let view = (await me.query(api.agent.overview, {}))!;
+  expect(view.products[0]).toMatchObject({ name: "Tidepool", url: "https://tidepool.app/", status: "ready", searchingSince: null, trendsError: null });
   // Two sources were down, the 2024 post is too old, and the invented number is dropped.
   expect(view.products[0]!.trends[0]!.posts.map((post) => post.url)).toEqual(["https://www.tiktok.com/@a/video/1"]);
 
   const agentPostId = await me.mutation(api.agent.make, { productId, kind: "images", trendId: view.products[0]!.trends[0]!._id });
   await t.action(internal.agentWork.make, { agentPostId });
-  view = (await me.query(api.agent.overview, { now: Date.now() }))!;
+  view = (await me.query(api.agent.overview, {}))!;
   expect(view.posts[0]).toMatchObject({ state: "ready", kind: "images", error: null });
   const [draft] = await me.query(api.drafts.list, {});
   expect(draft).toMatchObject({ _id: view.posts[0]!.draftId!, status: "draft", scheduledFor: null });
@@ -103,7 +116,7 @@ test("a link becomes trends backed by real posts, then an image set that waits a
   expect(await t.run((ctx) => ctx.db.query("draftDeliveries").take(1))).toEqual([]);
 
   await me.mutation(api.drafts.remove, { draftId: draft!._id });
-  expect((await me.query(api.agent.overview, { now: Date.now() }))!.posts).toEqual([]);
+  expect((await me.query(api.agent.overview, {}))!.posts).toEqual([]);
 });
 
 test("written posts lose hashtags, and spending stops at the daily limit", async () => {
@@ -112,16 +125,21 @@ test("written posts lose hashtags, and spending stops at the daily limit", async
   await t.action(internal.agentWork.make, { agentPostId: first });
   const [draft] = await me.query(api.drafts.list, {});
   expect(draft!.platformText.x).toBe("One missed day isn't failure.");
-  // Page, trends and one post at a cent each: the estimates were replaced with the real cost.
-  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(2))).toEqual(["0.03"]);
+  // Three cents of writing, one page and three lookups: the estimates were replaced with the real cost.
+  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(3))).toEqual(["0.042"]);
 
   process.env.AGENT_DAILY_USD = "0.05";
   const calls = modelCalls;
   const second = await me.mutation(api.agent.make, { productId, kind: "text" });
   await t.action(internal.agentWork.make, { agentPostId: second });
-  const view = (await me.query(api.agent.overview, { now: Date.now() }))!;
-  expect(view.posts.find((post) => post._id === second)).toMatchObject({ state: "failed", error: "The agent has done all it can for today. It starts again tomorrow." });
+  const view = (await me.query(api.agent.overview, {}))!;
+  expect(view.posts.find((post) => post._id === second)).toMatchObject({ state: "failed", error: "You've reached today's limit. Try again tomorrow." });
   expect(modelCalls).toBe(calls);
+
+  // Looking for trends costs money too, so it stops before the first lookup.
+  const lookups = webCalls;
+  await t.action(internal.agentWork.findTrends, { productId });
+  expect(webCalls).toBe(lookups);
 });
 
 test("nobody can use someone else's product, and only public pages are read", async () => {
@@ -129,7 +147,34 @@ test("nobody can use someone else's product, and only public pages are read", as
   const other = t.withIdentity({ tokenIdentifier: "other", subject: "other", issuer: "test" });
   expect(other.mutation(api.agent.make, { productId, kind: "text" })).rejects.toThrow("Product not found.");
   expect(other.mutation(api.agent.removeProduct, { productId })).rejects.toThrow("Product not found.");
-  expect((await other.query(api.agent.overview, { now: Date.now() }))!.products).toEqual([]);
+  expect((await other.query(api.agent.overview, {}))!.products).toEqual([]);
   expect(["http://localhost:3000", "https://127.0.0.1/", "https://10.0.0.1", "file:///etc/passwd", "https://a:b@x.com", "printer.local", "hello"].map(productUrl)).toEqual(Array(7).fill(null));
   expect(productUrl(" Example.com/app#top ")).toBe("https://example.com/app");
+});
+
+test("deleting the account while a post is being made leaves nothing behind", async () => {
+  const { t, me, productId } = await setUp();
+  const agentPostId = await me.mutation(api.agent.make, { productId, kind: "images" });
+  meanwhile = async () => {
+    for (let step = 0; step < 9; step++) for (let pass = 0; pass < 3; pass++) await t.mutation(internal.compliance.purgeOwner, { owner: "me", step });
+  };
+  await t.action(internal.agentWork.make, { agentPostId });
+  const left = await t.run(async (ctx) => ({
+    drafts: await ctx.db.query("drafts").take(5),
+    uploads: await ctx.db.query("uploads").take(5),
+    products: await ctx.db.query("products").take(5),
+    posts: await ctx.db.query("agentPosts").take(5),
+    spend: await ctx.db.query("agentSpend").take(5),
+  }));
+  expect(left).toEqual({ drafts: [], uploads: [], products: [], posts: [], spend: [] });
+});
+
+test("a page that stopped loading shows as failed and can be tried again", async () => {
+  const { t, me, productId } = await setUp();
+  const old = Date.now() - 20 * 60_000;
+  await t.run((ctx) => ctx.db.patch("products", productId, { status: "reading", createdAt: old }));
+  const view = settleOverview((await me.query(api.agent.overview, {}))!, Date.now());
+  expect(view.products[0]).toMatchObject({ status: "failed", error: "Stopped before finishing. Try again." });
+  await me.mutation(api.agent.addProduct, { url: "tidepool.app" });
+  expect((await t.run((ctx) => ctx.db.get("products", productId)))!.createdAt).toBeGreaterThan(old);
 });

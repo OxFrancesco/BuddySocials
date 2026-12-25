@@ -32,6 +32,7 @@ export default function Posts() {
     { initialNumItems: 30 },
   );
   const drafts = useQuery(api.drafts.list, {});
+  const ideas = useQuery(api.agent.available, {}) === true;
 
   const openDraft = (id: string) => router.push({ pathname: "/draft/[id]", params: { id } });
   const noDrafts = view === "drafts" && drafts !== undefined && drafts.length === 0;
@@ -44,7 +45,7 @@ export default function Posts() {
           options={[
             { value: "published", label: "Published" },
             { value: "drafts", label: "Drafts" },
-            { value: "ideas", label: "Ideas" },
+            ...(ideas ? [{ value: "ideas" as const, label: "Ideas" }] : []),
           ]}
           value={view}
           onChange={setView}

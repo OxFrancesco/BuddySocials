@@ -473,6 +473,7 @@ fn top_bar(s: &App) -> El {
         switcher = switcher.child(link("studio-all-drafts", &format!("+{}", open.len() - 3), false).on_press(|s: &mut App| {
             s.tab = Tab::Posts;
             s.show_drafts = true;
+            s.show_ideas = false;
         }));
     }
 

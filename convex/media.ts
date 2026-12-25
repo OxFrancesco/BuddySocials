@@ -141,6 +141,18 @@ export const attachInternal = internalMutation({
   handler: async (ctx, { owner, ...args }) => attachFor(ctx, owner, args),
 });
 
+/** Deletes files that were stored for a draft that never came to be. A file a draft holds is left alone. */
+export const discardInternal = internalMutation({
+  args: { owner: v.string(), storageIds: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    for (const storageId of args.storageIds) {
+      const upload = await uploadFor(ctx, storageId);
+      if (upload !== null && upload.owner === args.owner && upload.draftId === undefined) await discard(ctx, storageId);
+    }
+    return null;
+  },
+});
+
 export const uploadUrlInternal = internalMutation({
   args: { owner: v.string() },
   handler: async (ctx, args) => {
