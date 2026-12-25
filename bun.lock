@@ -11,8 +11,10 @@
         "@expo-google-fonts/ibm-plex-mono": "^0.4.1",
         "@opencoredev/social-sdk": "^0.5.0",
         "@react-native-async-storage/async-storage": "2.2.0",
+        "@resvg/resvg-js": "^2.6.2",
         "@shopify/react-native-skia": "2.14.0",
         "convex": "^1.48.0",
+        "effect": "4.2.2",
         "expo": "~58.0.19",
         "expo-auth-session": "~58.0.14",
         "expo-build-properties": "~58.0.11",
@@ -32,6 +34,7 @@
         "expo-system-ui": "~58.0.6",
         "expo-web-browser": "~58.0.6",
         "jose": "^6.2.17",
+        "jpeg-js": "^0.4.4",
         "react": "19.3.0",
         "react-dom": "19.3.0",
         "react-native": "0.88.0",
@@ -47,7 +50,6 @@
         "react-native-worklets": "0.13.0",
       },
       "devDependencies": {
-        "@resvg/resvg-js": "^2.6.2",
         "@types/bun": "^1.4.4",
         "@types/node": "^26.6.5",
         "@types/react": "~19.3.0",
@@ -710,6 +712,8 @@
 
     "ee-first": ["ee-first@1.1.1", "", {}, "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow=="],
 
+    "effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
+
     "electron-to-chromium": ["electron-to-chromium@1.5.464", "", {}, "sha512-nRa65aFge40viPAKxMKULIY8tcXKwKboJWNn4RoKwyWXJ6SP7BnrDGKUTzc64818jIciH0PK7LSF8QzZes19GA=="],
 
     "emoji-regex": ["emoji-regex@8.0.0", "", {}, "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A=="],
@@ -895,6 +899,8 @@
     "jimp-compact": ["jimp-compact@0.16.1", "", {}, "sha512-dZ6Ra7u1G8c4Letq/B5EzAxj4tLFHL+cGtdpR+PVm4yzPDj+lCk+AbivWt1eOM+ikzkowtyV7qSqX6qr3t71Ww=="],
 
     "jose": ["jose@6.2.17", "", {}, "sha512-wOuK9V1yujQFH5S0ZWmLcDZN7+IKh9bUCC2ZPCf2HDlol3WWHy+PPyNjEI75FXRLMp3vDKQcupP59xhVU95hcg=="],
+
+    "jpeg-js": ["jpeg-js@0.4.4", "", {}, "sha512-WZzeDOEtTOBK4Mdsar0IqEU5sMr3vSV2RqkAIzUEV2BHnUfKGyswWFPFwK5EeDo93K3FohSHbLAjj0s1Wzd+dg=="],
 
     "js-cookie": ["js-cookie@3.0.8", "", {}, "sha512-yeJd4aNAdYZQjaon2bpD/Gb0B/omw7HQOsynXXcOiWVCacbBcPlgn8S/d1X6blFSaHao7ozqtW7NZW19xpCtIw=="],
 

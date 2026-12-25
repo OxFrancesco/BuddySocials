@@ -331,6 +331,22 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
       await ctx.db.delete("metaUsers", doc._id);
       deleted++;
     }
+    for (const doc of await ctx.db.query("products").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("products", doc._id);
+      deleted++;
+    }
+    for (const doc of await ctx.db.query("trends").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("trends", doc._id);
+      deleted++;
+    }
+    for (const doc of await ctx.db.query("agentPosts").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("agentPosts", doc._id);
+      deleted++;
+    }
+    for (const doc of await ctx.db.query("agentSpend").withIndex("by_owner_and_day", (q) => q.eq("owner", owner)).take(50)) {
+      await ctx.db.delete("agentSpend", doc._id);
+      deleted++;
+    }
     for (const doc of await ctx.db.query("syncStates").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
       await ctx.db.delete("syncStates", doc._id);
       deleted++;

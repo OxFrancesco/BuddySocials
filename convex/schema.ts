@@ -1,11 +1,14 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  agentKindValidator,
   connectAppValidator,
   credentialPurposeValidator,
   dayCountersFields,
+  formatValidator,
   platformValidator,
   postCountersValidator,
+  trendPostValidator,
   widgetValidator,
 } from "./validators";
 
@@ -278,6 +281,65 @@ export default defineSchema({
     error: v.optional(v.string()),
     updatedAt: v.number(),
   }).index("by_draft", ["draftId"]),
+
+  /** What the marketing agent promotes: a website or app, and what the agent learned from its page. */
+  products: defineTable({
+    owner: v.string(),
+    url: v.string(),
+    status: v.union(v.literal("reading"), v.literal("ready"), v.literal("failed")),
+    error: v.optional(v.string()),
+    name: v.optional(v.string()),
+    summary: v.optional(v.string()),
+    audience: v.optional(v.string()),
+    problem: v.optional(v.string()),
+    /** Facts stated on the page. The writer may claim these and nothing else. */
+    facts: v.array(v.string()),
+    /** What to search each network for. */
+    searches: v.array(v.string()),
+    /** Links to pictures of the product on its own page. */
+    images: v.array(v.string()),
+    /** While a trend search runs, when it started. */
+    searchingSince: v.optional(v.number()),
+    trendsAt: v.optional(v.number()),
+    trendsError: v.optional(v.string()),
+    createdAt: v.number(),
+  }).index("by_owner", ["owner"]),
+
+  /** A kind of post doing well in a product's niche, with the real posts behind it. */
+  trends: defineTable({
+    owner: v.string(),
+    productId: v.id("products"),
+    title: v.string(),
+    why: v.string(),
+    /** How to use it for this product. */
+    angle: v.string(),
+    format: formatValidator,
+    posts: v.array(trendPostValidator),
+    createdAt: v.number(),
+  })
+    .index("by_product", ["productId"])
+    .index("by_owner", ["owner"]),
+
+  /** One post the agent was asked to make. Once ready, the post itself is the draft it points to. */
+  agentPosts: defineTable({
+    owner: v.string(),
+    productId: v.id("products"),
+    trendId: v.optional(v.id("trends")),
+    format: formatValidator,
+    kind: agentKindValidator,
+    note: v.optional(v.string()),
+    state: v.union(v.literal("making"), v.literal("ready"), v.literal("failed")),
+    error: v.optional(v.string()),
+    draftId: v.optional(v.id("drafts")),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_owner", ["owner"])
+    .index("by_product", ["productId"])
+    .index("by_draft", ["draftId"]),
+
+  /** What the agent has spent for each person on one UTC day, in US dollars, including work still running. */
+  agentSpend: defineTable({ owner: v.string(), day: v.string(), usd: v.number() }).index("by_owner_and_day", ["owner", "day"]),
 
   /** Who signed in, by email, so the MCP server can find the same person the apps know. */
   profiles: defineTable({

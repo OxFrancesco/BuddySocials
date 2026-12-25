@@ -291,6 +291,12 @@ async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">)
   for (const delivery of deliveries) await ctx.db.delete("draftDeliveries", delivery._id);
   for (const item of draft.media) await discard(ctx, item.storageId);
   if (draft.cover) await discard(ctx, draft.cover.storageId);
+  // A post the agent made is that draft, so it goes with it.
+  const made = await ctx.db
+    .query("agentPosts")
+    .withIndex("by_draft", (q) => q.eq("draftId", draftId))
+    .take(5);
+  for (const post of made) await ctx.db.delete("agentPosts", post._id);
   await ctx.db.delete("drafts", draftId);
 }
 

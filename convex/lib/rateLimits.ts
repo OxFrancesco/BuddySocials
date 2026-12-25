@@ -24,6 +24,8 @@ const rateLimiter = new RateLimiter(components.rateLimiter, {
   commentReply: { kind: "token bucket", rate: 60, period: HOUR, capacity: 20 },
   /** Changing an uploaded YouTube video. */
   youtubeUpdate: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
+  /** Asking the agent to read a page, look for trends or make a post. Money is limited per day in agent.reserve. */
+  agent: { kind: "token bucket", rate: 30, period: HOUR, capacity: 12 },
   /** Each MCP tool call. */
   mcp: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 30 },
 });
@@ -37,6 +39,7 @@ export type RateLimitName =
   | "mediaImport"
   | "commentReply"
   | "youtubeUpdate"
+  | "agent"
   | "mcp";
 
 /** Spends one unit of `name` for `owner`, or throws a readable error saying when to try again. */
