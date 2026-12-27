@@ -74,6 +74,11 @@ export function HomeWidgetSync() {
     };
   }, [isAuthenticated, userId]);
 
+  // The widget server doesn't send pictures, so the app keeps a small copy of the latest post's for the widget to use.
+  const latestId = latest?.post._id;
+  const latestUrl = latest?.post.thumbnailUrl;
+  const latestPicture = useRef<{ postId: string; url: string } | null>(null);
+
   const refresh = useCallback(async () => {
     const id = person.current;
     if (id === null) return;
@@ -92,17 +97,19 @@ export function HomeWidgetSync() {
       // Twice at most: when the server refuses a token that was fine until now, a new one is issued at once.
       for (let attempt = 0; attempt < 2 && person.current === id; attempt++) {
         await ensureToken();
-        if (await refreshAll()) return;
+        if (!(await refreshAll())) continue;
+        // After the token, because a new one drops the picture kept with the one before it.
+        const wanted = latestPicture.current;
+        if (wanted && (await savePicture(id, wanted.postId, wanted.url).catch(() => false))) await refreshAll();
+        return;
       }
     } catch {
       // The next sync, or leaving the app, tries again.
     }
   }, [issueToken]);
 
-  // The widget server doesn't send pictures, so the app keeps a small copy of the latest post's for the widget to use.
-  const latestId = latest?.post._id;
-  const latestUrl = latest?.post.thumbnailUrl;
   useEffect(() => {
+    latestPicture.current = latestId && latestUrl ? { postId: latestId, url: latestUrl } : null;
     if (!userId || !latestId || !latestUrl) return;
     void savePicture(userId, latestId, latestUrl).then((changed) => (changed ? refresh() : undefined), () => {});
   }, [latestId, latestUrl, refresh, userId]);
