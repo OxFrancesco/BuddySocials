@@ -21,7 +21,7 @@ type Filter = Platform | "all";
 type AccountRow = NonNullable<ReturnType<typeof useQuery<typeof api.accounts.list>>>[number];
 
 function limitationMessage(filter: Filter, accounts: readonly AccountRow[] | undefined): string | null {
-  if (filter === "tiktok") return "TikTok doesn't share comments with other apps.";
+  if (filter === "tiktok") return "TikTok comments aren't available here yet.";
   if (!accounts) return null;
   const scoped = filter === "all" ? accounts : accounts.filter((account) => account.platform === filter);
   const direct = scoped.filter((account) => account.source === "direct");

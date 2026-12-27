@@ -152,7 +152,7 @@ export default function PostScreen() {
         (post.comments ?? 0) === 0 ? (
           <Body tone="soft">No comments yet</Body>
         ) : post.platform === "tiktok" ? (
-          <Body tone="soft">TikTok doesn't share comments with other apps.</Body>
+          <Body tone="soft">TikTok comments aren't available here yet.</Body>
         ) : null
       ) : null}
       {comments?.map((comment) => (
