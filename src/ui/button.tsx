@@ -16,13 +16,15 @@ type Props = {
   variant?: Variant;
   icon?: IconName;
   iconOnly?: boolean;
+  /** Shrinks its words before it breaks them, for buttons that share a row. */
+  oneLine?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
   accessibilityLabel?: string;
 };
 
-export function Button({ label, onPress, variant = "grey", icon, iconOnly = false, disabled = false, style, testID, accessibilityLabel }: Props) {
+export function Button({ label, onPress, variant = "grey", icon, iconOnly = false, oneLine = false, disabled = false, style, testID, accessibilityLabel }: Props) {
   const c = useColors();
   const reduced = useReducedMotion();
   const [pressed, setPressed] = useState(false);
@@ -68,7 +70,7 @@ export function Button({ label, onPress, variant = "grey", icon, iconOnly = fals
       >
         {icon ? <Icon name={icon} size={20} color={ink} /> : null}
         {iconOnly ? null : (
-          <Animated.Text style={{ flexShrink: 1, fontFamily: font.medium, fontSize: 15, lineHeight: 20, textAlign: "center", color: ink }}>{label}</Animated.Text>
+          <Animated.Text numberOfLines={oneLine ? 1 : undefined} adjustsFontSizeToFit={oneLine} minimumFontScale={0.5} style={{ flexShrink: 1, fontFamily: font.medium, fontSize: 15, lineHeight: 20, textAlign: "center", color: ink }}>{label}</Animated.Text>
         )}
       </Animated.View>
     </Pressable>

@@ -4,7 +4,7 @@ import { AppState, Platform } from "react-native";
 import { requestWidgetUpdate } from "react-native-android-widget";
 import { api } from "../../convex/_generated/api";
 import { isAccountSyncing } from "@/lib/sync";
-import { getWidgetToken, loadPicture, loadSnapshot, savePicture, setWidgetToken } from "./snapshot";
+import { forgetSnapshot, getWidgetToken, loadPicture, loadSnapshot, savePicture, setWidgetToken } from "./snapshot";
 import { HOME_WIDGETS, renderHomeWidget } from "./task-handler";
 
 async function refreshAll() {
@@ -16,6 +16,17 @@ async function refreshAll() {
       renderWidget: (info) => renderHomeWidget(widgetName, info, snapshot, picture),
       widgetNotFound: () => {},
     });
+  }
+}
+
+/** Before signing out: the widgets go back to asking for the app. Signing out never waits on a failure here. */
+export async function clearHomeWidgets(): Promise<void> {
+  if (Platform.OS !== "android") return;
+  try {
+    await forgetSnapshot();
+    await refreshAll();
+  } catch {
+    // The next sign-in issues a new token either way.
   }
 }
 

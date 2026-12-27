@@ -866,7 +866,7 @@ export default function DraftEditor() {
                     ["Tomorrow 18:00", () => tomorrowAt(18)],
                   ] as const
                 ).map(([label, at], index) => (
-                  <Button key={label} testID={`schedule-${index}`} label={label} disabled={busy} style={{ flexGrow: 1, flexBasis: wide ? 120 : "45%" }} onPress={() => void scheduleAt(at())} />
+                  <Button key={label} oneLine testID={`schedule-${index}`} label={label} disabled={busy} style={{ flexGrow: 1, flexBasis: wide ? 120 : "45%" }} onPress={() => void scheduleAt(at())} />
                 ))}
               </View>
             ) : null}
@@ -880,8 +880,8 @@ export default function DraftEditor() {
               </View>
             ) : null}
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-              <Button testID="schedule-draft" icon="clock" label="Schedule" disabled={!canPublish} style={wide ? { minWidth: 150 } : { flex: 1 }} onPress={() => setShowSchedule((prev) => !prev)} />
-              <Button testID="publish-draft" variant="primary" label={failed ? "Try again" : "Publish"} disabled={!canPublish} style={wide ? { minWidth: 150 } : { flex: 1 }} onPress={() => void confirmPublish()} />
+              <Button oneLine testID="schedule-draft" icon="clock" label="Schedule" disabled={!canPublish} style={wide ? { minWidth: 150 } : { flex: 1 }} onPress={() => setShowSchedule((prev) => !prev)} />
+              <Button oneLine testID="publish-draft" variant="primary" label={failed ? "Try again" : "Publish"} disabled={!canPublish} style={wide ? { minWidth: 150 } : { flex: 1 }} onPress={() => void confirmPublish()} />
             </View>
           </View>
         </KeyboardStickyView>

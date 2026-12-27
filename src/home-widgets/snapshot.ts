@@ -120,3 +120,9 @@ export async function loadPicture(snapshot: HomeSnapshot | null): Promise<string
   const kept = JSON.parse(raw) as { postId: string; data: string };
   return kept.postId === snapshot?.latestPost?.id ? kept.data : null;
 }
+
+/** Drops the token and everything kept for the widgets, so the next person to sign in never sees this one's numbers. */
+export async function forgetSnapshot(): Promise<void> {
+  await setWidgetToken(null);
+  await AsyncStorage.multiRemove([CACHE_KEY, PICTURE_KEY]);
+}

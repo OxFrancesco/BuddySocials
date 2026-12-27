@@ -41,7 +41,7 @@ export function DraftRow({ draft, onPress }: { draft: DraftView; onPress: () => 
       accessibilityRole="button"
       accessibilityLabel={status ? `${heading}, ${status.label}${scheduled ? ` ${scheduled.day} ${scheduled.time}` : ""}` : heading}
       onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
+      style={({ pressed }) => ({ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
     >
       {picture ? (
         <PostPicture seed={draft._id} url={picture} style={{ ...arch(52), height: 66 }} />

@@ -1,8 +1,9 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DASHBOARD_METRICS, METRIC_LABEL } from "@shared/metrics";
 import { MIX_CHARTS, MIX_CHART_LABEL, RANGES, WIDGETS, WIDGET_SIZES } from "@shared/widgets";
+import { useAppWidth } from "@/lib/hooks";
 import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
 import { Chips, platformOptions } from "@/ui/chips";
@@ -15,7 +16,7 @@ export default function EditWidget() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const c = useColors();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const width = useAppWidth();
   const grid = useGridCell({ rail: true });
   const layout = useLayout();
   const widget = layout.widgets?.find((candidate) => candidate.id === id);

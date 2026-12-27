@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { useWindowDimensions } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 import { dayKey } from "@shared/format";
 import { WIDE } from "@/theme";
 
@@ -45,6 +44,11 @@ export function useGround(): number {
   return useWide() ? insets.bottom : 0;
 }
 
+/** The app's own width. Turned sideways, Android's buttons take a strip of the window, and that strip isn't ours. */
+export function useAppWidth(): number {
+  return useSafeAreaFrame().width;
+}
+
 export function useWide(): boolean {
-  return useWindowDimensions().width >= WIDE;
+  return useAppWidth() >= WIDE;
 }

@@ -1,10 +1,11 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { memo, useMemo } from "react";
-import { StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Animated, { useReducedMotion, type AnimatedRef } from "react-native-reanimated";
 import Sortable from "react-native-sortables";
 import { WIDGETS, WIDGET_SIZES, type WidgetInstance } from "@shared/widgets";
+import { useAppWidth } from "@/lib/hooks";
 import { Icon, type IconName } from "@/ui/icon";
 import { PAD, RAIL, TOUCH, WIDE, corner, motion, useColors } from "@/theme";
 import { Widget, tileSize, type Cell } from "./registry";
@@ -13,7 +14,7 @@ export const GRID_PAD = PAD;
 
 /** `rail`: the grid stands beside the side rail, so it has that much less room when the Fold is open. */
 export function useGridCell({ rail = false }: { rail?: boolean } = {}): Cell {
-  const { width } = useWindowDimensions();
+  const width = useAppWidth();
   return useMemo(() => {
     const wide = width >= WIDE;
     const cols = wide ? 4 : 2;

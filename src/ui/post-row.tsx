@@ -16,7 +16,7 @@ export function PostRow({ post, now }: { post: PostSummary; now: number }) {
       testID={`post-${post._id}`}
       accessibilityRole="button"
       onPress={() => router.push({ pathname: "/post/[id]", params: { id: post._id } })}
-      style={({ pressed }) => ({ flexDirection: "row", gap: wide ? 10 : 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
+      style={({ pressed }) => ({ flexGrow: 1, flexDirection: "row", gap: wide ? 10 : 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
     >
       <PostPicture seed={post._id} url={post.thumbnailUrl} style={{ ...arch(52), height: 66 }} />
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>

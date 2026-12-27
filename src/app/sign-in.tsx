@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Image, ScrollView, View, useWindowDimensions } from "react-native";
 import Animated, { FadeInDown, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useWide } from "@/lib/hooks";
+import { useAppWidth, useWide } from "@/lib/hooks";
 import { Button } from "@/ui/button";
 import { Eyes } from "@/ui/eyes";
 import { Body, Display } from "@/ui/text";
@@ -29,7 +29,7 @@ const FRONT = 1.9;
 function PeopleLine({ height }: { height: number }) {
   const c = useColors();
   const reduced = useReducedMotion();
-  const { width } = useWindowDimensions();
+  const width = useAppWidth();
   const unit = (width - GAP * (LINE.length + 1)) / (LINE.length - 1 + FRONT);
   return (
     <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{ height, flexDirection: "row", alignItems: "flex-end", gap: GAP, paddingHorizontal: GAP, overflow: "hidden" }}>

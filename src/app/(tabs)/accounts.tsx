@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Platform as RNPlatform, ScrollView, View } from "react-native";
 import { requestPinWidget } from "react-native-android-widget";
+import { clearHomeWidgets } from "@/home-widgets/sync";
 import { HOME_WIDGETS } from "@/home-widgets/task-handler";
 import { api } from "../../../convex/_generated/api";
 import { compact, relativeTime } from "@shared/format";
@@ -194,7 +195,7 @@ export default function Accounts() {
             <Body tone="soft" numberOfLines={1} style={{ flex: 1 }}>
               {user?.primaryEmailAddress?.emailAddress ?? ""}
             </Body>
-            <Button testID="sign-out" variant="ghost" label="Sign out" onPress={() => void signOut()} />
+            <Button testID="sign-out" variant="ghost" label="Sign out" onPress={() => void clearHomeWidgets().then(() => signOut())} />
           </View>
           {confirmDelete ? (
             <View testID="delete-account-confirm" style={{ gap: 12, alignSelf: "stretch" }}>
