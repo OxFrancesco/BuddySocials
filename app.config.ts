@@ -49,7 +49,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: "com.francescooddo.buddysocials",
     adaptiveIcon: {
-      backgroundColor: "#000000",
+      backgroundColor: "#E8654F",
       foregroundImage: "./assets/android-icon-foreground.png",
       monochromeImage: "./assets/android-icon-monochrome.png",
     },

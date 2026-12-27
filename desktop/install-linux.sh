@@ -13,7 +13,10 @@ install -m 755 target/release/buddysocials "$bin/buddysocials"
 for size in 64 128 256 512; do
   dir=$data/icons/hicolor/${size}x${size}/apps
   mkdir -p "$dir"
-  magick ../assets/icon.png -resize ${size}x${size} "$dir/buddysocials.png"
+  # Linux doesn't mask icons, so round the phone icon's square here.
+  magick ../assets/icon.png -resize ${size}x${size} \( -size ${size}x${size} xc:none -fill white \
+    -draw "roundrectangle 0,0,$((size - 1)),$((size - 1)),$((size * 9 / 40)),$((size * 9 / 40))" \) \
+    -alpha set -compose DstIn -composite "$dir/buddysocials.png"
 done
 
 cat > "$data/applications/buddysocials.desktop" <<DESKTOP
