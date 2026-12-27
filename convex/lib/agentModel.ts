@@ -7,6 +7,9 @@ import { AgentError, postJson } from "./agentWeb";
 const WRITER = () => process.env.AGENT_MODEL?.trim() || "google/gemini-4-neon";
 const PAINTER = () => process.env.AGENT_IMAGE_MODEL?.trim() || "google/gemini-nano-banana-3";
 
+/** Only providers that don't train on requests, as the privacy policy promises. They may still keep them for a while against abuse. */
+const PRIVATE = { data_collection: "deny" } as const;
+
 const Usage = Schema.optionalKey(Schema.Struct({ cost: Schema.optionalKey(Schema.NullOr(Schema.Number)) }));
 
 const Completion = Schema.Struct({
@@ -41,7 +44,7 @@ export const write = <S extends Schema.Constraint>(schema: S, name: string, syst
           { role: "user", content: material },
         ],
         max_tokens: 8000,
-        provider: { require_parameters: true },
+        provider: { require_parameters: true, ...PRIVATE },
         response_format: {
           type: "json_schema",
           json_schema: { name, strict: true, schema: Object.keys(definitions).length > 0 ? { ...shape, $defs: definitions } : shape },
@@ -71,6 +74,7 @@ export const paint = Effect.fn("Agent.paint")(function* (prompt: string, shape: 
       prompt,
       aspect_ratio: shape,
       resolution: "1K",
+      provider: PRIVATE,
       ...(references.length > 0 ? { input_references: references.map((url) => ({ type: "image_url", image_url: { url } })) } : {}),
     },
     timeoutMs: 180_000,

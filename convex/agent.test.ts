@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { receipt } from "../shared/files";
-import { productUrl, settleOverview } from "../shared/agent";
+import { isGooglePage, productUrl, settleOverview } from "../shared/agent";
 
 const modules = {
   "./_generated/api.js": () => import("./_generated/api"),
@@ -25,6 +25,8 @@ afterAll(() => void jest.useRealTimers());
 const realFetch = globalThis.fetch;
 const SECRET = "test-secret";
 let modelCalls = 0;
+/** Every request that reached an AI model. */
+let asked: any[] = [];
 let webCalls = 0;
 /** Runs while the writer is working, to change things under it. */
 let meanwhile: (() => Promise<unknown>) | null = null;
@@ -58,9 +60,11 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   if (url.includes("/chat/completions")) {
     modelCalls++;
     expect(JSON.stringify(body.response_format)).not.toContain('"additionalProperties":true');
+    asked.push(body);
     await meanwhile?.();
     return Response.json({ choices: [{ message: { content: JSON.stringify(ANSWERS[body.response_format.json_schema.name]) } }], usage: { cost: 0.01 } });
   }
+  if (url.includes("openrouter.ai/api/v1/images")) asked.push(body);
   if (url.includes("openrouter.ai/api/v1/images")) return Response.json({ data: [{ b64_json: PIXEL, media_type: "image/png" }], usage: { cost: 0.04 } });
   if (url.startsWith("https://files.test/upload/")) {
     const bytes = new Uint8Array(init?.body as ArrayBuffer);
@@ -71,6 +75,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
 }
 
 beforeEach(() => {
+  asked = [];
   modelCalls = 0;
   webCalls = 0;
   meanwhile = null;
@@ -101,7 +106,7 @@ test("a link becomes trends backed by real posts, then an image set that waits a
   const { t, me, productId } = await setUp();
   let view = (await me.query(api.agent.overview, {}))!;
   expect(view.products[0]).toMatchObject({ name: "Tidepool", url: "https://tidepool.app/", status: "ready", searchingSince: null, trendsError: null });
-  // Two sources were down, the 2024 post is too old, and the invented number is dropped.
+  // One source was down, the 2024 post is too old, and the invented number is dropped.
   expect(view.products[0]!.trends[0]!.posts.map((post) => post.url)).toEqual(["https://www.tiktok.com/@a/video/1"]);
 
   const agentPostId = await me.mutation(api.agent.make, { productId, kind: "images", trendId: view.products[0]!.trends[0]!._id });
@@ -125,8 +130,8 @@ test("written posts lose hashtags, and spending stops at the daily limit", async
   await t.action(internal.agentWork.make, { agentPostId: first });
   const [draft] = await me.query(api.drafts.list, {});
   expect(draft!.platformText.x).toBe("One missed day isn't failure.");
-  // Three cents of writing, one page and three lookups: the estimates were replaced with the real cost.
-  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(3))).toEqual(["0.042"]);
+  // Three cents of writing, one page and two lookups: the estimates were replaced with the real cost.
+  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(3))).toEqual(["0.039"]);
 
   process.env.AGENT_DAILY_USD = "0.05";
   const calls = modelCalls;
@@ -142,6 +147,28 @@ test("written posts lose hashtags, and spending stops at the daily limit", async
   expect(webCalls).toBe(lookups);
 });
 
+test("AI models get a person's own posts from four networks, without stats, and may not train on them", async () => {
+  const { t, me, productId } = await setUp();
+  await t.run(async (ctx) => {
+    const accounts = await ctx.db.query("accounts").take(5);
+    for (const [index, platform] of (["linkedin", "x", "youtube", "tiktok"] as const).entries()) {
+      await ctx.db.insert("posts", {
+        owner: "me", accountId: accounts[0]!._id, platform, platformPostId: `p${index}`, kind: "text", text: `My own ${platform} words`,
+        publishedAt: Date.now() - index, counters: { views: 98765 + index }, native: {}, lastSyncedAt: Date.now(),
+      });
+    }
+  });
+  for (const kind of ["text", "images"] as const) {
+    asked = [];
+    const agentPostId = await me.mutation(api.agent.make, { productId, kind });
+    await t.action(internal.agentWork.make, { agentPostId });
+    const sent = JSON.stringify(asked);
+    expect(["linkedin", "x", "youtube", "tiktok"].filter((platform) => sent.includes(`My own ${platform} words`))).toEqual(["linkedin", "x"]);
+    expect(sent).not.toContain("9876");
+    expect(asked.map((body) => body.provider.data_collection)).toEqual(kind === "text" ? ["deny"] : ["deny", "deny", "deny"]);
+  }
+});
+
 test("nobody can use someone else's product, and only public pages are read", async () => {
   const { t, productId } = await setUp();
   const other = t.withIdentity({ tokenIdentifier: "other", subject: "other", issuer: "test" });
@@ -150,6 +177,10 @@ test("nobody can use someone else's product, and only public pages are read", as
   expect((await other.query(api.agent.overview, {}))!.products).toEqual([]);
   expect(["http://localhost:3000", "https://127.0.0.1/", "https://10.0.0.1", "file:///etc/passwd", "https://a:b@x.com", "printer.local", "hello"].map(productUrl)).toEqual(Array(7).fill(null));
   expect(productUrl(" Example.com/app#top ")).toBe("https://example.com/app");
+  const google = ["https://play.google.com/store/apps/details?id=a", "https://www.youtube.com/@a", "https://youtu.be/a", "https://sites.google.com/view/a", "https://www.google.co.uk/a"];
+  expect(google.filter((url) => !isGooglePage(url))).toEqual([]);
+  expect(["https://tidepool.app/", "https://notgoogle.com/", "https://google.tidepool.app/", "https://apps.apple.com/app/id1"].filter(isGooglePage)).toEqual([]);
+  expect(t.withIdentity({ tokenIdentifier: "me", subject: "me", issuer: "test" }).mutation(api.agent.addProduct, { url: google[0]! })).rejects.toThrow("Ideas can't read Google Play");
 });
 
 test("deleting the account while a post is being made leaves nothing behind", async () => {

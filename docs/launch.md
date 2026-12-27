@@ -133,14 +133,23 @@ Ideas, in the Posts tab and in Claude's tools, stays hidden until these are set 
 | Variable | For |
 | --- | --- |
 | `OPENROUTER_API_KEY` | Writing and pictures |
-| `CONTEXT_DEV_API_KEY` | Reading product pages, and posts from TikTok, Instagram and YouTube |
+| `CONTEXT_DEV_API_KEY` | Reading product pages, and posts from TikTok and Instagram |
 | `EXA_API_KEY` | Posts from LinkedIn. Optional |
 | `AGENT_DAILY_USD` | The most one person can spend in a day. 3 when unset |
 | `AGENT_MODEL`, `AGENT_IMAGE_MODEL` | Other OpenRouter models. Optional |
 
-X and Facebook have no source of public posts, so their posts adapt ideas from the other four. Before
-turning it on in production: correct the TikTok form as described above, and add OpenRouter, Context.dev
-and Exa to the privacy policy.
+X, Facebook and YouTube have no source of public posts, so posts adapt ideas from the other three. YouTube's API
+rules forbid scraped data (Developer Policies, III.E.6), so searching it needs the official API. Before turning
+Ideas on in production:
+
+- Correct the TikTok form as described above.
+- Show people who already use the app a notice that Ideas sends the text of their posts to AI models. The privacy
+  policy promises a notice in the app before such a change.
+
+The privacy policy describes what Ideas sends to each service. It promises that AI models get a person's own
+posts only from Instagram, Facebook, LinkedIn and X, without stats, and that providers don't train on them
+(`SHARED_WITH_WRITER` in `convex/agent.ts`, `PRIVATE` in `convex/lib/agentModel.ts`). Change the policy first
+if either changes, and look again before using a model from another company.
 
 ## Meta App Review
 

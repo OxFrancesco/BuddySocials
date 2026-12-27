@@ -40,7 +40,10 @@ export const FORMAT_BRIEF: Record<Format, string> = {
   steps: "Useful steps someone could follow today. The product is one of the steps, never all of them.",
 };
 
-/** Where trends come from. X and Facebook have no source, so their posts adapt ideas from these. */
+/**
+ * Where trends come from. X and Facebook have no source, so their posts adapt ideas from these. YouTube is no longer
+ * searched (see agentWeb) and stays only for trends saved before 27 December 2026.
+ */
 export const TREND_PLATFORMS = ["tiktok", "instagram", "youtube", "linkedin"] as const satisfies readonly Platform[];
 export type TrendPlatform = (typeof TREND_PLATFORMS)[number];
 
@@ -57,6 +60,14 @@ export const POST_SEARCH_USD = 0.007;
 /** What each step is assumed to cost before it runs, in US dollars. The real cost replaces it afterwards. */
 export const ESTIMATED_USD = { research: 0.05, trends: 0.08, text: 0.03, images: 0.25, video: 0.4 } as const;
 export const DEFAULT_DAILY_USD = 3;
+
+/**
+ * YouTube and Google pages, Google Play included. YouTube's API rules forbid us to scrape any of them, directly or
+ * through a service (Developer Policies, III.E.6).
+ */
+export const isGooglePage = (url: string) =>
+  /(^|\.)(youtube(-nocookie|kids)?\.com|youtu\.be|google(\.[a-z]{2,3}){1,2}|goo\.gl|g\.co)$/.test(new URL(url).hostname.toLowerCase());
+export const GOOGLE_PAGE_ERROR = "Ideas can't read Google Play, YouTube or other Google pages. Enter your website or App Store link.";
 
 /** A public web page address, tidied, or null when it isn't one. */
 export function productUrl(input: string): string | null {
