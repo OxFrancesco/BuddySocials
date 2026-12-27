@@ -126,8 +126,8 @@ posts: the numbers of the posts that show the pattern. Only use numbers from the
             )}`,
           ),
         );
-        // Three networks through the page reader for each search, and LinkedIn when it is set up.
-        const lookups = product.searches.length * (3 * PAGE_USD + (agentKey("EXA_API_KEY") === null ? 0 : POST_SEARCH_USD));
+        // Two networks through the page reader for each search, and LinkedIn when it is set up.
+        const lookups = product.searches.length * (2 * PAGE_USD + (agentKey("EXA_API_KEY") === null ? 0 : POST_SEARCH_USD));
         return { value: { posts, trends: value.trends }, usd: usd === null ? null : usd + lookups };
       });
       // Links and view counts come from the posts we read, never from the writer.

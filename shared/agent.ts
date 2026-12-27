@@ -40,7 +40,10 @@ export const FORMAT_BRIEF: Record<Format, string> = {
   steps: "Useful steps someone could follow today. The product is one of the steps, never all of them.",
 };
 
-/** Where trends come from. X and Facebook have no source, so their posts adapt ideas from these. */
+/**
+ * Where trends come from. X and Facebook have no source, so their posts adapt ideas from these. YouTube is no longer
+ * searched (see agentWeb) and stays only for trends saved before 27 December 2026.
+ */
 export const TREND_PLATFORMS = ["tiktok", "instagram", "youtube", "linkedin"] as const satisfies readonly Platform[];
 export type TrendPlatform = (typeof TREND_PLATFORMS)[number];
 

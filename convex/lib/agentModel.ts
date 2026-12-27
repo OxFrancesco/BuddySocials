@@ -7,7 +7,7 @@ import { AgentError, postJson } from "./agentWeb";
 const WRITER = () => process.env.AGENT_MODEL?.trim() || "google/gemini-4-neon";
 const PAINTER = () => process.env.AGENT_IMAGE_MODEL?.trim() || "google/gemini-nano-banana-3";
 
-/** Only providers that OpenRouter lists as not keeping requests or training on them. The privacy policy promises this. */
+/** Only providers that don't train on requests, as the privacy policy promises. They may still keep them for a while against abuse. */
 const PRIVATE = { data_collection: "deny" } as const;
 
 const Usage = Schema.optionalKey(Schema.Struct({ cost: Schema.optionalKey(Schema.NullOr(Schema.Number)) }));

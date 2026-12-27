@@ -259,18 +259,23 @@ export const makeInternal = internalMutation({
 // ------------------------------------------------------------------ what the background work reads and writes
 
 /** Whose posts may reach an AI model. Never YouTube or TikTok: the privacy policy promises that. */
-const SHARED_WITH_WRITER: ReadonlySet<Platform> = new Set<Platform>(["instagram", "facebook", "linkedin", "x"]);
+const SHARED_WITH_WRITER = ["instagram", "facebook", "linkedin", "x"] as const satisfies readonly Platform[];
 
 /** The person's best recent posts, without their stats, so new ones build on what already worked for them. */
 async function whatWorked(ctx: QueryCtx, owner: string) {
-  const posts = await ctx.db
-    .query("posts")
-    .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner))
-    .order("desc")
-    .take(60);
-  return posts
+  const recent = await Promise.all(
+    SHARED_WITH_WRITER.map((platform) =>
+      ctx.db
+        .query("posts")
+        .withIndex("by_owner_and_platform_and_publishedAt", (q) => q.eq("owner", owner).eq("platform", platform))
+        .order("desc")
+        .take(15),
+    ),
+  );
+  return recent
+    .flat()
     .map((post) => ({ platform: post.platform, text: (post.text ?? post.title ?? "").slice(0, 300), views: postViews(post.counters) ?? 0 }))
-    .filter((post) => post.text && post.views > 0 && SHARED_WITH_WRITER.has(post.platform))
+    .filter((post) => post.text && post.views > 0)
     .sort((a, b) => b.views - a.views)
     .slice(0, 6)
     .map(({ platform, text }) => ({ platform, text }));

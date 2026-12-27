@@ -159,8 +159,6 @@ const InstagramFeed = Schema.Struct({
   }),
 });
 
-const SearchPage = Schema.Struct({ markdown: Schema.Struct({ data: Text }) });
-
 const ExaResults = Schema.Struct({
   results: Schema.Array(
     Schema.Struct({
@@ -229,36 +227,8 @@ const instagram = Effect.fn("Agent.instagram")(function* (search: string) {
     .map((post) => found("instagram", post.url, post.caption ?? "", { author: post.owner?.username ?? null, views: post.view_count, likes: post.like_count, at: post.posted_at }));
 });
 
-/** "254K", "1.2M" or "184,192" as a number. */
-export function readCount(text: string): number | null {
-  const match = /^([\d.,]+)\s*([KMB])?$/i.exec(text.trim());
-  if (!match) return null;
-  const unit = { k: 1e3, m: 1e6, b: 1e9 }[match[2]?.toLowerCase() ?? ""];
-  const value = Number(unit ? match[1]!.replace(",", ".") : match[1]!.replace(/[.,]/g, ""));
-  return Number.isFinite(value) ? Math.round(value * (unit ?? 1)) : null;
-}
-
-/** Pulls each video's link, title, views and channel out of YouTube's search page. */
-export function readYouTubeSearch(markdown: string): FoundPost[] {
-  return markdown.split(/\n(?=### \[)/).flatMap((block) => {
-    const link = /^### \[(.+?)\]\(https:\/\/www\.youtube\.com\/(?:watch\?v=|shorts\/)([\w-]{11})/.exec(block);
-    if (!link) return [];
-    const views = /\n([\d.,]+[KMB]?)(?: views)?\s+(?:\d+\s?\w+ ago|Streamed)/i.exec(block);
-    const channel = /\]\(https:\/\/www\.youtube\.com\/@([\w.-]+)\)/.exec(block);
-    return [found("youtube", `https://www.youtube.com/watch?v=${link[2]}`, link[1]!, { author: channel?.[1] ?? null, views: views ? readCount(views[1]!) : null })];
-  });
-}
-
-/** YouTube's own filter for this month's videos, most viewed first. */
-const YOUTUBE_THIS_MONTH_BY_VIEWS = "CAMSBAgEEAE%3D";
-
-const youtube = Effect.fn("Agent.youtube")(function* (search: string) {
-  const page = yield* scrape(SearchPage, {
-    url: `https://www.youtube.com/results?search_query=${encodeURIComponent(search)}&sp=${YOUTUBE_THIS_MONTH_BY_VIEWS}`,
-    formats: { markdown: true },
-  });
-  return readYouTubeSearch(page.markdown.data ?? "");
-});
+// YouTube is left out on purpose. Its API rules forbid apps that use the API to scrape YouTube or to get scraped data
+// from someone else (Developer Policies, III.E.6), and breaking them could end every person's YouTube connection.
 
 const linkedin = Effect.fn("Agent.linkedin")(function* (search: string, now: number, key: string) {
   const { results } = yield* postJson(ExaResults, {
@@ -291,7 +261,7 @@ const RECENT_MS = 180 * 86_400_000;
  */
 export const findPosts = Effect.fn("Agent.findPosts")(function* (searches: readonly string[], now: number) {
   const exa = agentKey("EXA_API_KEY");
-  const jobs = searches.flatMap((search) => [tiktok(search), instagram(search), youtube(search), ...(exa === null ? [] : [linkedin(search, now, exa)])]);
+  const jobs = searches.flatMap((search) => [tiktok(search), instagram(search), ...(exa === null ? [] : [linkedin(search, now, exa)])]);
   const [lists, failures] = yield* Effect.partition(jobs, (job) => job, { concurrency: 4 });
   if (lists.length === 0) return yield* failures[0] ?? fail("No posts found. Try again later.");
   const recent = lists.flat().filter(onNetwork).filter((post) => post.postedAt === undefined || now - post.postedAt < RECENT_MS);

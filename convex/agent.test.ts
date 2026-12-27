@@ -106,7 +106,7 @@ test("a link becomes trends backed by real posts, then an image set that waits a
   const { t, me, productId } = await setUp();
   let view = (await me.query(api.agent.overview, {}))!;
   expect(view.products[0]).toMatchObject({ name: "Tidepool", url: "https://tidepool.app/", status: "ready", searchingSince: null, trendsError: null });
-  // Two sources were down, the 2024 post is too old, and the invented number is dropped.
+  // One source was down, the 2024 post is too old, and the invented number is dropped.
   expect(view.products[0]!.trends[0]!.posts.map((post) => post.url)).toEqual(["https://www.tiktok.com/@a/video/1"]);
 
   const agentPostId = await me.mutation(api.agent.make, { productId, kind: "images", trendId: view.products[0]!.trends[0]!._id });
@@ -130,8 +130,8 @@ test("written posts lose hashtags, and spending stops at the daily limit", async
   await t.action(internal.agentWork.make, { agentPostId: first });
   const [draft] = await me.query(api.drafts.list, {});
   expect(draft!.platformText.x).toBe("One missed day isn't failure.");
-  // Three cents of writing, one page and three lookups: the estimates were replaced with the real cost.
-  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(3))).toEqual(["0.042"]);
+  // Three cents of writing, one page and two lookups: the estimates were replaced with the real cost.
+  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(3))).toEqual(["0.039"]);
 
   process.env.AGENT_DAILY_USD = "0.05";
   const calls = modelCalls;
@@ -147,7 +147,7 @@ test("written posts lose hashtags, and spending stops at the daily limit", async
   expect(webCalls).toBe(lookups);
 });
 
-test("AI models get a person's own posts from four networks, without stats, and may not keep them", async () => {
+test("AI models get a person's own posts from four networks, without stats, and may not train on them", async () => {
   const { t, me, productId } = await setUp();
   await t.run(async (ctx) => {
     const accounts = await ctx.db.query("accounts").take(5);

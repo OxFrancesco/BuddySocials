@@ -309,7 +309,7 @@ const TOOLS = [
   },
   {
     name: "find_trends",
-    description: "Looks again for posts doing well in a product's niche on TikTok, Instagram, YouTube and LinkedIn, and replaces its trends. Follow it with get_agent.",
+    description: "Looks again for posts doing well in a product's niche on TikTok, Instagram and LinkedIn, and replaces its trends. Follow it with get_agent.",
     inputSchema: { type: "object", properties: { product_id: { type: "string" } }, required: ["product_id"], additionalProperties: false },
   },
   {

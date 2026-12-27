@@ -135,16 +135,16 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <p>The desktop app keeps your sign-in in your operating system's keychain.</p>
 
   <h2>The MCP server</h2>
-  <p>If you connect an AI assistant to the BuddySocials MCP server, you sign in to it through WorkOS AuthKit. That assistant can then read your accounts, posts, comments and drafts, and can save, schedule and publish drafts for you. It acts only for the signed-in user.</p>
+  <p>If you connect an AI assistant to the BuddySocials MCP server, you sign in to it through WorkOS AuthKit. That assistant can then read your accounts, stats, posts, comments, drafts and Ideas. It can save, delete, schedule and publish drafts, publish posts, use Ideas, add images and videos, and change the title, description or visibility of your YouTube videos. It acts only for the signed-in user.</p>
 
   <h2 id="ideas">Ideas</h2>
   <p>Ideas suggests posts for a website or app you add, and drafts them when you ask. What it makes is saved as a draft. It uses these services:</p>
   <ul>
-    <li><strong>Context.dev</strong> reads the page you add and looks up public posts on TikTok, Instagram and YouTube. It gets the page's link and the search topics.</li>
+    <li><strong>Context.dev</strong> reads the page you add and looks up public posts on TikTok and Instagram. It gets the page's link and the search topics.</li>
     <li><strong>Exa</strong> looks up public posts on LinkedIn. It gets the search topics.</li>
-    <li><strong>OpenRouter</strong> passes our requests to AI models, currently Google's Gemini models. They get the text of the page you added, a picture from it, the public posts we found, any note you wrote, and the text of up to six of your own recent posts from Instagram, Facebook, LinkedIn and X, so drafts sound like you.</li>
+    <li><strong>OpenRouter</strong> passes our requests to AI models, currently Google's Gemini models. They get the link and text of the page you added, a picture from it, the public posts we found, any note you wrote, and the text of up to six of your own recent posts from Instagram, Facebook, LinkedIn and X, so drafts sound like you.</li>
   </ul>
-  <p>Ideas doesn't add your name, email address, handles, stats or comments to these requests, and it sends nothing from your connected YouTube and TikTok accounts. We only allow AI providers that don't train on the requests. They don't keep them either, except that Google can hold a request its safety checks flag for up to 90 days, to investigate abuse.</p>
+  <p>Ideas doesn't add your name, email address, handles, stats or comments to these requests, and it sends nothing from your connected YouTube and TikTok accounts. We only allow AI providers that don't train on the requests. They may keep requests and answers for up to 90 days, only to detect and investigate abuse.</p>
   <p>For each public post it shows you, Ideas stores the link, the text, the author's name or handle, the date, and the view and like counts.</p>
 
   <h2>How we use it</h2>
