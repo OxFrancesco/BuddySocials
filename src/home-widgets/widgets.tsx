@@ -103,6 +103,18 @@ function Columns({ values, width, height, c, inkFrom, running }: { values: numbe
   return <SvgWidget svg={columnsSvg(values, { width, height, ink: c.fg, pale: c.rest, inkFrom, running })} style={{ width, height }} />;
 }
 
+/** How many logo-and-number pairs fit on one line, so the last number is never cut. A mono digit is 0.6 of its size. */
+function fitting(texts: readonly string[], width: number, { logo, gap, between, size }: { logo: number; gap: number; between: number; size: number }): number {
+  let used = -between;
+  let count = 0;
+  for (const text of texts) {
+    used += between + logo + gap + Math.ceil(text.length * size * 0.62);
+    if (used > width) break;
+    count++;
+  }
+  return count;
+}
+
 /** Shown before the app has issued a widget token, or when it was revoked. */
 export function SetupWidget({ c, ...size }: Themed) {
   return (
@@ -161,7 +173,7 @@ export function ViewsWidget({ snapshot, c, ...size }: Themed & { snapshot: HomeS
         </FlexWidget>
       ) : !narrow && platforms.length > 0 ? (
         <Row>
-          {platforms.slice(0, size.width > 320 ? 5 : 3).map((entry) => (
+          {platforms.slice(0, fitting(platforms.map((entry) => compact(entry.views)), inner, { logo: 12, gap: 5, between: 12, size: 12 })).map((entry) => (
             <Row key={entry.platform} gap={5} fill={false}>
               <Logo c={c} platform={entry.platform} size={12} />
               <Figure c={c} text={compact(entry.views)} size={12} />
@@ -439,17 +451,19 @@ export function MixWidget({ snapshot, c, ...size }: Themed & { snapshot: HomeSna
   // The last seven days, one stack a day with each platform in its own colour.
   const week = entries.map((entry) => ({ color: c.net[entry.platform], values: entry.daily.slice(-7) }));
   const days = Math.max(...week.map((entry) => entry.values.length));
-  const legend = entries.slice(0, narrow ? 2 : 5);
-  const chartHeight = Math.max(24, size.height - (tall && !narrow ? 66 + legend.length * 24 : short ? 70 : 78));
+  const total = (entry: (typeof entries)[number]) => compact(entry.daily.slice(-7).reduce((a, b) => a + b, 0));
+  const listed = tall && !narrow;
+  const legend = entries.slice(0, listed ? 5 : fitting(entries.map(total), inner, { logo: 13, gap: 6, between: 12, size: 12 }));
+  const chartHeight = Math.max(24, size.height - (listed ? 66 + legend.length * 24 : short ? 70 : 78));
   return (
     <Shell c={c} {...size} uri="buddysocials://" stack chart={<SvgWidget svg={stackSvg(week, { width: inner, height: chartHeight })} style={{ width: inner, height: chartHeight }} />}>
       <Words c={c} text={`Views by platform · ${days}d`} />
-      <FlexWidget style={{ flexDirection: tall && !narrow ? "column" : "row", flexGap: tall && !narrow ? 6 : 12, width: "match_parent" }}>
+      <FlexWidget style={{ flexDirection: listed ? "column" : "row", flexGap: listed ? 6 : 12, width: "match_parent" }}>
         {legend.map((entry) => (
           <FlexWidget key={entry.platform} style={{ flexDirection: "row", alignItems: "center", flexGap: 6 }}>
             <Logo c={c} platform={entry.platform} size={13} color={c.net[entry.platform]} />
-            {tall && !narrow ? <Words c={c} tone="fg" text={PLATFORM_LABEL[entry.platform]} /> : null}
-            <Figure c={c} text={compact(entry.daily.slice(-7).reduce((a, b) => a + b, 0))} size={12} />
+            {listed ? <Words c={c} tone="fg" text={PLATFORM_LABEL[entry.platform]} /> : null}
+            <Figure c={c} text={total(entry)} size={12} />
           </FlexWidget>
         ))}
       </FlexWidget>
