@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
+import { withAndroidColorsNight, type ConfigPlugin } from "expo/config-plugins";
 import type { WithAndroidWidgetsParams } from "react-native-android-widget";
 
 type HomeWidget = WithAndroidWidgetsParams["widgets"][number];
@@ -18,12 +19,24 @@ const W = (name: string, label: string, description: string, cols: number, rows:
   previewImage: `./assets/widget-preview/${preview}.png`,
 });
 
+/** Inter is made by scripts/fonts.py. The file names are the family names the app uses. */
+const FONTS = ["Inter-Regular", "Inter-Medium", "Inter-SemiBold", "InterDisplay-SemiBold", "IBMPlexMono-Regular"].map((name) => `./assets/fonts/${name}.ttf`);
+
+/** Paper and Graphite, the page colours in src/theme.ts. */
+const PAPER = "#FFFFFF";
+const GRAPHITE = "#111214";
+
+/** `backgroundColor` only sets the light one, and the window would flash white behind a dark app. */
+const withDarkWindow: ConfigPlugin = (config) =>
+  withAndroidColorsNight(config, (mod) => {
+    const colors = (mod.modResults.resources.color ??= []);
+    const kept = colors.filter((entry) => entry.$.name !== "activityBackground");
+    mod.modResults.resources.color = [...kept, { $: { name: "activityBackground" }, _: GRAPHITE }];
+    return mod;
+  });
+
 const homeWidgets: WithAndroidWidgetsParams = {
-  fonts: [
-    "./assets/fonts/ChakraPetch-Bold.ttf",
-    "./assets/fonts/IBMPlexMono-Regular.ttf",
-    "./assets/fonts/IBMPlexMono-Bold.ttf",
-  ],
+  fonts: FONTS,
   widgets: [
     // Every widget resizes from 2x1 up; each one lays itself out for its current size.
     W("Views", "Views", "Views this week with the daily trend", 4, 2, "views"),
@@ -44,8 +57,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: "buddysocials",
   orientation: "default",
   icon: "./assets/icon.png",
-  userInterfaceStyle: "dark",
-  backgroundColor: "#000000",
+  userInterfaceStyle: "automatic",
+  backgroundColor: PAPER,
   android: {
     package: "com.francescooddo.buddysocials",
     adaptiveIcon: {
@@ -73,14 +86,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     [
       "expo-font",
       {
-        fonts: [
-          "./assets/fonts/ChakraPetch-Bold.ttf",
-          "./assets/fonts/IBMPlexMono-Regular.ttf",
-          "./assets/fonts/IBMPlexMono-Bold.ttf",
-        ],
+        fonts: FONTS,
       },
     ],
-    ["expo-splash-screen", { backgroundColor: "#000000", image: "./assets/splash-icon.png", imageWidth: 160 }],
+    ["expo-splash-screen", { backgroundColor: PAPER, image: "./assets/splash-icon.png", imageWidth: 160, dark: { backgroundColor: GRAPHITE, image: "./assets/splash-icon.png" } }],
     [
       "expo-build-properties",
       {
@@ -99,6 +108,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     ["react-native-android-widget", homeWidgets],
+    withDarkWindow as unknown as string,
   ],
   experiments: { typedRoutes: true },
 });

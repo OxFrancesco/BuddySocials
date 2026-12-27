@@ -3,19 +3,19 @@ import { router } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import { relativeTime } from "@shared/format";
 import { useNow } from "@/lib/hooks";
 import { isAccountSyncing, syncErrorText, useSyncing } from "@/lib/sync";
-import { Button } from "@/ui/button";
-import { PlusButton } from "@/ui/plus";
-import { Body, Label } from "@/ui/text";
-import { color } from "@/theme";
-import { GRID_PAD, WidgetGrid } from "@/widgets/grid";
+import { Bar } from "@/ui/bar";
+import { AddButton, Button } from "@/ui/button";
+import { EmptyPage } from "@/ui/empty";
+import { Body, Num, Small } from "@/ui/text";
+import { useColors } from "@/theme";
+import { WidgetGrid } from "@/widgets/grid";
 import { useLayout } from "@/widgets/layout";
 
-/** Isolated header label so per-minute relative time ticks never re-render the widget grid. */
+/** On its own, so the minute ticking over never draws the tiles again. */
 function SyncStatus({ error }: { error: string | null }) {
   const accounts = useQuery(api.accounts.list, {});
   const now = useNow();
@@ -26,20 +26,26 @@ function SyncStatus({ error }: { error: string | null }) {
   );
   if (error) {
     return (
-      <Label testID="sync-status" tone="coral" style={{ flex: 1 }} numberOfLines={1}>
+      <Small testID="sync-status" tone="danger" numberOfLines={2} style={{ flexShrink: 1, textAlign: "right" }}>
         {error}
-      </Label>
+      </Small>
     );
   }
+  if (!syncing && !lastSync) return null;
   return (
-    <Label testID="sync-status" style={{ flex: 1 }} numberOfLines={1}>
-      {syncing ? "Syncing" : lastSync ? `Updated ${relativeTime(lastSync, now)}` : ""}
-    </Label>
+    <Small testID="sync-status" tone={syncing ? "working" : "soft"} size={14} numberOfLines={1} maxFontSizeMultiplier={1.4}>
+      {syncing ? "Syncing" : "Updated "}
+      {syncing || !lastSync ? null : (
+        <Num size={14} tone="soft" maxFontSizeMultiplier={1.4}>
+          {relativeTime(lastSync, now)}
+        </Num>
+      )}
+    </Small>
   );
 }
 
 export default function Home() {
-  const insets = useSafeAreaInsets();
+  const c = useColors();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const [editing, setEditing] = useState(false);
   const layout = useLayout();
@@ -97,44 +103,32 @@ export default function Home() {
   const hasAccounts = (accounts?.length ?? 0) > 0;
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg }}>
-      <View
-        style={{
-          paddingTop: insets.top + 12,
-          paddingHorizontal: GRID_PAD,
-          paddingBottom: 8,
-          minHeight: insets.top + 60,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar title="Home">
         <SyncStatus error={syncError} />
         {editing ? (
-          <Button testID="done-editing" size="sm" label="Done" onPress={() => setEditing(false)} />
+          <Button testID="done-editing" label="Done" onPress={() => setEditing(false)} />
         ) : hasAccounts ? (
-          <Button testID="edit-home" size="sm" variant="outline" label="Edit" onPress={() => setEditing(true)} />
+          <Button testID="edit-home" variant="ghost" label="Edit" onPress={() => setEditing(true)} />
         ) : null}
-      </View>
+      </Bar>
 
       {accounts !== undefined && accounts.length === 0 ? (
-        <View style={{ flex: 1, padding: 24, justifyContent: "center", gap: 20 }}>
-          <View style={{ gap: 12, alignItems: "flex-start" }}>
-            <Button testID="go-accounts" label="Connect accounts" onPress={() => router.navigate("/accounts")} />
-            <Button testID="load-demo" variant="outline" label="Try with demo data" onPress={() => void loadDemo({})} />
-          </View>
-        </View>
+        <EmptyPage>
+          <Button testID="go-accounts" label="Connect accounts" onPress={() => router.navigate("/accounts")} />
+          <Button testID="load-demo" variant="ghost" label="Try with demo data" onPress={() => void loadDemo({})} />
+        </EmptyPage>
       ) : (
         <Animated.ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ paddingBottom: editing ? 96 : 32 }}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: editing ? 96 : 16 }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              tintColor={color.fg}
-              colors={[color.coral]}
-              progressBackgroundColor={color.bg}
+              tintColor={c.coral}
+              colors={[c.coral]}
+              progressBackgroundColor={c.popover}
               onRefresh={() => void onRefresh()}
             />
           }
@@ -150,20 +144,13 @@ export default function Home() {
             />
           ) : null}
           {editing && layout.widgets?.length === 0 ? (
-            <View style={{ padding: 24 }}>
-              <Body tone="dim">Add a widget to build your home.</Body>
-            </View>
+            <Body tone="soft" style={{ padding: 16 }}>
+              Add a widget to build your home.
+            </Body>
           ) : null}
         </Animated.ScrollView>
       )}
-      {editing ? (
-        <PlusButton
-          testID="add-widget"
-          accessibilityLabel="Add widget"
-          onPress={() => router.push("/add-widget")}
-          style={{ position: "absolute", right: GRID_PAD, bottom: GRID_PAD }}
-        />
-      ) : null}
+      {editing ? <AddButton testID="add-widget" label="Add widget" onPress={() => router.push("/add-widget")} /> : null}
     </View>
   );
 }

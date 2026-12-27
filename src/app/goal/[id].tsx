@@ -10,16 +10,18 @@ import { addDays } from "@shared/format";
 import { GOAL_METRICS, GOAL_METRIC_LABEL, goalTitle, monthOf, weekOf, type GoalMetric } from "@shared/goals";
 import type { Platform } from "@shared/platforms";
 import { useToday } from "@/lib/hooks";
+import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
-import { Chips, platformOptions } from "@/ui/chips";
-import { Body, Display } from "@/ui/text";
-import { color, font } from "@/theme";
+import { Chips, PlatformFilter } from "@/ui/chips";
+import { Body } from "@/ui/text";
+import { PAD, font, numeric, useColors } from "@/theme";
 
 type When = "week" | "month" | "next7" | "next30" | "keep";
 
 export default function GoalEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const isNew = id === "new";
+  const c = useColors();
   const insets = useSafeAreaInsets();
   const today = useToday();
   const data = useQuery(api.goals.list, { today });
@@ -89,69 +91,56 @@ export default function GoalEditor() {
   ];
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar title={preview} titleTestID="goal-preview" back="cross" backTestID="close-goal" onBack={() => router.back()} />
       <KeyboardAwareScrollView
-        style={{ backgroundColor: color.bg }}
+        bottomOffset={24}
+        showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.bottom + 32, paddingHorizontal: 16, gap: 24 }}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: insets.bottom + 32, paddingHorizontal: PAD, gap: 20, width: "100%", maxWidth: 600 }}
       >
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-        <Display testID="goal-preview" size={28} style={{ flex: 1 }}>
-          {preview}
-        </Display>
-        <Button testID="close-goal" size="sm" variant="outline" label="Close" onPress={() => router.back()} />
-      </View>
-
-      <TextInput
-        testID="goal-target"
-        value={target}
-        onChangeText={(text) => setTarget(text.replace(/[^\d]/g, "").slice(0, 12))}
-        placeholder="Target"
-        placeholderTextColor="rgba(255,255,255,0.6)"
-        keyboardType="number-pad"
-        style={{ fontFamily: font.mono, fontSize: 40, color: color.fg, borderBottomWidth: 3, borderBottomColor: amount > 0 ? color.coral : color.line, paddingVertical: 6 }}
-      />
-
-      <Chips
-        testIDPrefix="goal-metric"
-        options={GOAL_METRICS.map((value) => ({ value, label: GOAL_METRIC_LABEL[value] }))}
-        value={metric}
-        onChange={setMetric}
-      />
-      <Chips
-        testIDPrefix="goal-platform"
-        options={platformOptions()}
-        value={platform}
-        onChange={setPlatform}
-      />
-      <Chips testIDPrefix="goal-when" options={whenOptions} value={when} onChange={setWhen} />
-      {when === "week" || when === "month" ? (
-        <Chips
-          testIDPrefix="goal-repeat"
-          options={[
-            { value: "repeat", label: when === "week" ? "Every week" : "Every month" },
-            { value: "once", label: "Just this one" },
-          ]}
-          value={repeat ? "repeat" : "once"}
-          onChange={(value) => setRepeat(value === "repeat")}
+        <TextInput
+          testID="goal-target"
+          accessibilityLabel="Target"
+          value={target}
+          onChangeText={(text) => setTarget(text.replace(/[^\d]/g, "").slice(0, 12))}
+          placeholder="Target"
+          placeholderTextColor={c.meta}
+          selectionColor={c.coral}
+          cursorColor={c.fg}
+          keyboardType="number-pad"
+          maxFontSizeMultiplier={1.4}
+          style={[{ fontFamily: font.mono, fontSize: 44, letterSpacing: -2, color: c.fg, borderBottomWidth: 1, borderBottomColor: amount > 0 ? c.fg : c.input, paddingVertical: 4 }, numeric]}
         />
-      ) : null}
-
-      {error ? <Body tone="coral">{error}</Body> : null}
-      <View style={{ flexDirection: "row", gap: 12 }}>
-        <Button testID="save-goal" variant="primary" label={isNew ? "Set goal" : "Save"} disabled={amount <= 0} onPress={() => void save()} />
-        {isNew ? null : (
-          <Button
-            testID="delete-goal"
-            variant="outline"
-            label="Delete"
-            onPress={() => {
-              void remove({ goalId: id as Id<"goals"> });
-              router.back();
-            }}
+        <Chips label="Metric" testIDPrefix="goal-metric" options={GOAL_METRICS.map((value) => ({ value, label: GOAL_METRIC_LABEL[value] }))} value={metric} onChange={setMetric} />
+        <PlatformFilter testIDPrefix="goal-platform" value={platform} onChange={setPlatform} />
+        <Chips label="When" testIDPrefix="goal-when" options={whenOptions} value={when} onChange={setWhen} />
+        {when === "week" || when === "month" ? (
+          <Chips
+            label="Repeat"
+            testIDPrefix="goal-repeat"
+            options={[
+              { value: "repeat", label: when === "week" ? "Every week" : "Every month" },
+              { value: "once", label: "Just this one" },
+            ]}
+            value={repeat ? "repeat" : "once"}
+            onChange={(value) => setRepeat(value === "repeat")}
           />
-        )}
-      </View>
+        ) : null}
+        {error ? <Body tone="danger">{error}</Body> : null}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Button testID="save-goal" variant="primary" label={isNew ? "Set goal" : "Save"} disabled={amount <= 0} onPress={() => void save()} />
+          {isNew ? null : (
+            <Button
+              testID="delete-goal"
+              label="Delete"
+              onPress={() => {
+                void remove({ goalId: id as Id<"goals"> });
+                router.back();
+              }}
+            />
+          )}
+        </View>
       </KeyboardAwareScrollView>
     </View>
   );

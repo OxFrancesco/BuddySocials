@@ -42,9 +42,17 @@ await write("assets/android-icon-monochrome.png", svg({ size: 1024, background: 
 // Legacy, store and desktop icon: full square, eyes scaled up since no launcher mask crops it.
 await write("assets/icon.png", svg({ size: 1024, background: CORAL, scale: 1.28 }));
 await write("site/icon.png", svg({ size: 192, background: CORAL, scale: 1.28 }));
-// Splash: the eyes alone on the black splash background. The launch screen draws them at the same size.
-// 1024 px, because Android's sharpest screens show the 160dp image at 640 px.
-await write("assets/splash-icon.png", svg({ size: 1024, background: null, pupil: "#000000", scale: 1.6 }));
+// Splash: the eyes in their coral arch, as the launch screen draws them (ARCH in src/ui/eyes.tsx), alone on the page's own
+// background in light and dark. 1024 px, because Android's sharpest screens show the 160dp image at 640 px.
+const SPLASH = 160;
+const ARCH = { width: 112, height: 148, eyes: 87, top: 40 };
+const unit = ARCH.eyes / (EYES.whites[1] - EYES.whites[0] + EYES.white * 2);
+const [left, up] = [(SPLASH - ARCH.width) / 2, (SPLASH - ARCH.height) / 2];
+const r0 = ARCH.width / 2;
+await write(
+  "assets/splash-icon.png",
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 ${SPLASH} ${SPLASH}"><path d="M${left} ${up + ARCH.height}V${up + r0}a${r0} ${r0} 0 0 1 ${ARCH.width} 0V${up + ARCH.height}z" fill="${CORAL}"/><g transform="translate(${SPLASH / 2} ${up + ARCH.top + EYES.white * unit}) scale(${unit}) translate(${-CANVAS / 2} ${-EYES.y})">${eyes(INK)}</g></svg>`,
+);
 
 // Preview sheet: circle, squircle and themed masks side by side, for checking crops.
 const tile = 220;

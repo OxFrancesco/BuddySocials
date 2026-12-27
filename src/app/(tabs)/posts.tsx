@@ -1,30 +1,34 @@
 import { usePaginatedQuery, useQuery } from "convex/react";
-import { router } from "expo-router";
-import { useState } from "react";
+import { router, useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
 import { FlatList, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import type { Platform } from "@shared/platforms";
 import { useNow, useWide } from "@/lib/hooks";
-import { Button } from "@/ui/button";
-import { Chips, platformOptions } from "@/ui/chips";
+import { Bar } from "@/ui/bar";
+import { AddButton, Button } from "@/ui/button";
+import { Chips, PlatformFilter } from "@/ui/chips";
 import { CleanupBar } from "@/ui/cleanup-bar";
 import { DraftRow } from "@/ui/draft-row";
+import { EmptyPage } from "@/ui/empty";
 import { Ideas } from "@/ui/ideas";
-import { PlusButton } from "@/ui/plus";
 import { PostRow } from "@/ui/post-row";
-import { Body } from "@/ui/text";
-import { color } from "@/theme";
+import { PAD, useColors } from "@/theme";
 
 type Filter = Platform | "all";
 type Mode = "published" | "drafts" | "ideas";
 
 export default function Posts() {
-  const insets = useSafeAreaInsets();
+  const c = useColors();
   const wide = useWide();
   const now = useNow();
+  const asked = useLocalSearchParams<{ view?: string; at?: string }>();
   const [view, setView] = useState<Mode>("published");
   const [filter, setFilter] = useState<Filter>("all");
+  // The eyes on Home open this page on Drafts. `at` changes on every tap, so a second visit works too.
+  useEffect(() => {
+    if (asked.view === "drafts") setView("drafts");
+  }, [asked.view, asked.at]);
   // Both lists stay subscribed and mounted, so switching between them never waits on a load.
   const { results, status, loadMore } = usePaginatedQuery(
     api.dashboard.posts,
@@ -32,15 +36,20 @@ export default function Posts() {
     { initialNumItems: 30 },
   );
   const drafts = useQuery(api.drafts.list, {});
+  const accounts = useQuery(api.accounts.list, {});
   const ideas = useQuery(api.agent.available, {}) === true;
 
   const openDraft = (id: string) => router.push({ pathname: "/draft/[id]", params: { id } });
   const noDrafts = view === "drafts" && drafts !== undefined && drafts.length === 0;
+  const columns = wide ? { columnGap: 20 } : undefined;
+  const list = { paddingHorizontal: PAD, paddingBottom: 96, flexGrow: 1 } as const;
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top + 12 }}>
-      <View style={{ paddingHorizontal: 16, paddingBottom: 8, gap: 10 }}>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar title="Posts" />
+      <View style={{ paddingHorizontal: PAD, paddingBottom: 4, flexDirection: wide ? "row" : "column", flexWrap: "wrap", justifyContent: "space-between" }}>
         <Chips
+          label="Show"
           testIDPrefix="posts-view"
           options={[
             { value: "published", label: "Published" },
@@ -50,21 +59,21 @@ export default function Posts() {
           value={view}
           onChange={setView}
         />
-        {view === "published" ? (
-          <Chips scroll bleed={16} testIDPrefix="posts-filter" options={platformOptions()} value={filter} onChange={setFilter} />
-        ) : null}
+        {view === "published" ? <PlatformFilter testIDPrefix="posts-filter" value={filter} onChange={setFilter} /> : null}
       </View>
       <FlatList
         key={wide ? "wide" : "narrow"}
         testID="posts-list"
         style={{ display: view === "published" ? "flex" : "none" }}
+        showsVerticalScrollIndicator={false}
         data={results}
         numColumns={wide ? 2 : 1}
-        columnWrapperStyle={wide ? { gap: 24 } : undefined}
+        columnWrapperStyle={columns}
         keyExtractor={(post) => post._id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120 }}
-        renderItem={({ item }) => (
-          <View style={{ flex: 1 }}>
+        contentContainerStyle={results.length === 0 ? { ...list, paddingBottom: 0 } : list}
+        renderItem={({ item, index }) => (
+          // The last post of an odd count keeps its half instead of stretching across both columns.
+          <View style={wide && index === results.length - 1 && index % 2 === 0 ? { width: "50%", paddingRight: 10 } : { flex: 1, minWidth: 0 }}>
             <PostRow post={item} now={now} />
           </View>
         )}
@@ -74,38 +83,46 @@ export default function Posts() {
         onEndReachedThreshold={0.5}
         ListEmptyComponent={
           status === "LoadingFirstPage" ? undefined : (
-            <Body tone="dim" style={{ paddingTop: 24 }}>
-              No posts yet.
-            </Body>
+            <EmptyPage text="No posts yet.">
+              {accounts?.length === 0 ? <Button label="Connect accounts" onPress={() => router.navigate("/accounts")} /> : filter !== "all" ? <Button label="Show all" onPress={() => setFilter("all")} /> : null}
+            </EmptyPage>
           )
         }
       />
       <FlatList
+        key={wide ? "drafts-wide" : "drafts-narrow"}
         testID="drafts-list"
         style={{ display: view === "drafts" ? "flex" : "none" }}
+        showsVerticalScrollIndicator={false}
         data={drafts ?? []}
+        numColumns={wide ? 2 : 1}
+        columnWrapperStyle={columns}
         keyExtractor={(draft) => draft._id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120 }}
-        renderItem={({ item }) => <DraftRow draft={item} onPress={() => openDraft(item._id)} />}
-        ListFooterComponent={<CleanupBar />}
+        contentContainerStyle={noDrafts ? { ...list, paddingBottom: 0 } : list}
+        renderItem={({ item, index }) => (
+          <View style={wide && index === (drafts?.length ?? 0) - 1 && index % 2 === 0 ? { width: "50%", paddingRight: 10 } : { flex: 1, minWidth: 0 }}>
+            <DraftRow draft={item} onPress={() => openDraft(item._id)} />
+          </View>
+        )}
+        ListHeaderComponent={noDrafts ? <CleanupBar onlyWithFiles /> : null}
+        ListFooterComponent={noDrafts ? null : <CleanupBar />}
         ListEmptyComponent={
           drafts === undefined ? undefined : (
-            <View style={{ paddingTop: 24, alignItems: "flex-start" }}>
-              <Button testID="write-draft" variant="primary" label="Write a draft" onPress={() => openDraft("new")} />
-            </View>
+            <EmptyPage>
+              <Button testID="write-draft" label="Write a draft" onPress={() => openDraft("new")} />
+            </EmptyPage>
           )
         }
       />
       <Ideas visible={view === "ideas"} />
-      {noDrafts || view === "ideas" ? null : (
-        <PlusButton
+      {noDrafts || view === "ideas" || (view === "published" && accounts?.length === 0) ? null : (
+        <AddButton
           testID="add-draft"
-          accessibilityLabel="New draft"
+          label="New draft"
           onPress={() => {
             setView("drafts");
             openDraft("new");
           }}
-          style={{ position: "absolute", right: 16, bottom: 16 }}
         />
       )}
     </View>

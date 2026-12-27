@@ -1,248 +1,166 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import { Area, AreaChart, Bar, BarChart, Sparkline, Tooltip } from "react-native-dither-kit";
 import { compact, grouped, percentChange, shortDay, signedPercent } from "@shared/format";
 import { METRIC_LABEL, metricValue } from "@shared/metrics";
-import { PLATFORM_COLOR, PLATFORM_LABEL, accentFor, type Platform } from "@shared/platforms";
+import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
 import type { WidgetConfig } from "@shared/widgets";
+import { ArchChart, NetChart } from "@/ui/chart";
 import { PlatformLogo } from "@/ui/platform-logo";
-import { Figure, Label } from "@/ui/text";
-import { color } from "@/theme";
+import { Num, Small } from "@/ui/text";
+import { BOXED_TEXT, useColors } from "@/theme";
 import { useMetric, useOverview } from "./data";
-import { Empty, Loading, TILE_PAD } from "./frame";
+import { Empty, Loading } from "./frame";
 
 export type WidgetBodyProps = { config: WidgetConfig; width: number; height: number; cols: number; rows: number };
 
-const CHART_FILL = { flex: 1, minHeight: 0 } as const;
-const SPARKLINE_FILL = { flex: 1, minHeight: 0, height: undefined } as const;
-const AREA_MARGINS = { top: 6, right: 0, bottom: 0, left: 0 } as const;
-const MIX_BAR_MARGINS = { top: 4, right: 0, bottom: 0, left: 0 } as const;
-const SPLIT_BAR_MARGINS = { top: 4, right: 8, bottom: 0, left: 8 } as const;
-const formatGrouped = (value: number) => grouped(value);
-
-/** Mirrors react-native-dither-kit's categoryX so bar logos sit dead-center under each bar pair. */
-function barCenterX(index: number, length: number, plotWidth: number): number {
-  const innerPadding = 0.28;
-  const outerPadding = 0.18;
-  const step = plotWidth / Math.max(1, length + outerPadding * 2 - innerPadding);
-  return step * (outerPadding + index + (1 - innerPadding) / 2);
-}
-
 /** The tile title. A single platform shows as its logo in the frame, so the name isn't repeated here. */
 export function titleFor(config: WidgetConfig, kind: string, withMetric = true): string {
-  const parts = [withMetric ? METRIC_LABEL[config.metric] : kind];
-  parts.push(`${config.range}d`);
-  return parts.join(" · ");
+  return `${withMetric ? METRIC_LABEL[config.metric] : kind} · ${config.range}d`;
 }
 
 function Change({ value }: { value: number | undefined }) {
   if (value === undefined || !Number.isFinite(value)) return null;
   return (
-    <Label size={11} tone={value < 0 ? "coral" : "fg"}>
+    <Num tone={value < 0 ? "danger" : "good"} maxFontSizeMultiplier={BOXED_TEXT}>
       {signedPercent(value)}
-    </Label>
+    </Num>
   );
 }
 
-/** Lets a chart run to the tile's edges and bottom so it reads as part of the card, not a box inside it. */
-function Bleed({ children, sides = "all" }: { children: React.ReactNode; sides?: "all" | "right" }) {
+function useAccent(config: WidgetConfig): string | undefined {
+  const c = useColors();
+  return config.platform === "all" ? undefined : c.net[config.platform];
+}
+
+/** The total with its change, or the day under the finger. */
+function Reading({ total, change, picked, size, exact = false }: { total: number; change: number | undefined; picked: { value: number; day: string } | null; size: number; exact?: boolean }) {
   return (
-    <View
-      style={{
-        flex: 1,
-        marginLeft: sides === "all" ? -TILE_PAD : 0,
-        marginRight: -TILE_PAD,
-        marginBottom: -TILE_PAD,
-      }}
-    >
-      {children}
+    <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 8 }}>
+      <Num size={size} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={BOXED_TEXT} style={{ flexShrink: 1 }}>
+        {picked ? grouped(picked.value) : exact ? grouped(total) : compact(total)}
+      </Num>
+      {picked ? (
+        <Num tone="soft" maxFontSizeMultiplier={BOXED_TEXT}>
+          {shortDay(picked.day)}
+        </Num>
+      ) : (
+        <Change value={change} />
+      )}
     </View>
   );
 }
 
-export function MetricBody({ config, width, height, cols }: WidgetBodyProps) {
+/** One metric with its days as columns: the Number and Trend tiles. */
+function MetricChart({ config, size, exact }: { config: WidgetConfig; size: number; exact?: boolean }) {
   const data = useMetric(config.metric, config.range, config.platform);
+  const accent = useAccent(config);
+  const [pick, setPick] = useState<number | null>(null);
   if (data === undefined) return <Loading />;
   if (data === null || !data.hasData) return <Empty />;
-  if (cols === 1) {
-    return (
-      <View style={{ flex: 1, gap: 8 }}>
-        <View style={{ gap: 4 }}>
-          <Figure size={Math.min(34, height * 0.2)} numberOfLines={1} adjustsFontSizeToFit>
-            {compact(data.total)}
-          </Figure>
-          <Change value={data.change} />
-        </View>
-        <Bleed>
-          <Sparkline data={data.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={SPARKLINE_FILL} />
-        </Bleed>
-      </View>
-    );
-  }
+  const picked = pick !== null && data.days[pick] !== undefined ? { value: data.series[pick] ?? 0, day: data.days[pick] } : null;
   return (
-    <View style={{ flex: 1, flexDirection: "row", gap: 12 }}>
-      <View style={{ minWidth: width * 0.38, justifyContent: "flex-end", gap: 6 }}>
-        <Figure size={Math.min(48, height * 0.36)} numberOfLines={1} adjustsFontSizeToFit>
-          {compact(data.total)}
-        </Figure>
-        <Change value={data.change} />
-      </View>
-      <Bleed sides="right">
-        <View style={{ flex: 1, paddingTop: height * 0.15 }}>
-          <Sparkline data={data.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={SPARKLINE_FILL} />
-        </View>
-      </Bleed>
+    <View style={{ flex: 1, gap: 8 }}>
+      <Reading total={data.total} change={data.change} picked={picked} size={size} exact={exact} />
+      <ArchChart values={data.series} color={accent} pick={pick} onPick={setPick} label={`${METRIC_LABEL[config.metric]} by day, ${grouped(data.total)} in ${config.range} days`} />
     </View>
   );
+}
+
+export function MetricBody({ config, width }: WidgetBodyProps) {
+  // Four columns beside the rail leave the small tile about 137 wide.
+  return <MetricChart config={config} size={width < 150 ? 23 : 27} />;
 }
 
 export function TrendBody({ config, rows }: WidgetBodyProps) {
-  const data = useMetric(config.metric, config.range, config.platform);
-  const rowsData = useMemo(
-    () => (data ? data.days.map((day, index) => ({ label: shortDay(day), value: data.series[index] ?? 0 })) : []),
-    [data],
-  );
-  const chartConfig = useMemo(
-    () => ({ value: { label: METRIC_LABEL[config.metric], color: accentFor(config.platform, color.coral) } }),
-    [config.metric, config.platform],
-  );
-  if (data === undefined) return <Loading />;
-  if (data === null || !data.hasData) return <Empty />;
-  return (
-    <View style={{ flex: 1, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}>
-        <Figure size={rows === 1 ? 26 : 34}>{rows === 1 ? compact(data.total) : grouped(data.total)}</Figure>
-        <Change value={data.change} />
-      </View>
-      <Bleed>
-        <AreaChart data={rowsData} config={chartConfig} style={CHART_FILL} margins={AREA_MARGINS} animate>
-          <Area dataKey="value" variant="gradient" />
-          <Tooltip labelKey="label" valueFormatter={formatGrouped} />
-        </AreaChart>
-      </Bleed>
-    </View>
-  );
+  return <MetricChart config={config} size={rows === 1 ? 27 : 34} exact={rows > 1} />;
 }
 
-export function SplitBody({ config, rows }: WidgetBodyProps) {
+export function SplitBody({ config, height }: WidgetBodyProps) {
+  const c = useColors();
   const data = useMetric(config.metric, config.range, "all");
-  const [stripWidth, setStripWidth] = useState(0);
+  const [selected, setSelected] = useState<Platform | null>(null);
   const bars = useMemo(
-    () =>
-      data
-        ? data.byPlatform
-            .filter((entry) => entry.total > 0 || entry.previous > 0)
-            .sort((a, b) => b.total - a.total)
-            .map((entry) => ({
-              platform: entry.platform,
-              label: PLATFORM_LABEL[entry.platform],
-              current: entry.total,
-              previous: entry.previous,
-            }))
-        : [],
+    () => (data ? data.byPlatform.filter((entry) => entry.total > 0 || entry.previous > 0).sort((a, b) => b.total - a.total) : []),
     [data],
-  );
-  const chartConfig = useMemo(
-    () => ({
-      current: { label: `Last ${config.range}d`, color: color.coral },
-      previous: { label: "Previous", color: "#FFFFFF" as const },
-    }),
-    [config.range],
   );
   if (data === undefined) return <Loading />;
   if (data === null || !data.hasData) return <Empty />;
-  const plotWidth = Math.max(0, stripWidth - SPLIT_BAR_MARGINS.left - SPLIT_BAR_MARGINS.right);
+  const top = Math.max(1, ...bars.flatMap((bar) => [bar.total, bar.previous]));
+  const open = bars.find((bar) => bar.platform === selected);
+  // What the tile's name, the numbers and the logos leave for the columns.
+  const room = Math.max(16, height - 104);
+  const column = (value: number) => Math.max(3, (value / top) * room);
   return (
-    <View style={{ flex: 1, gap: 8 }}>
-      {rows === 1 ? null : (
-        <View style={{ flexDirection: "row", gap: 16 }}>
-          <LegendSwatch fill={color.coral} label={`Last ${config.range}d`} />
-          <LegendSwatch fill={color.fg} dotted label="Previous" />
-        </View>
-      )}
-      <Bleed>
-        <BarChart data={bars} config={chartConfig} style={CHART_FILL} margins={SPLIT_BAR_MARGINS} animate>
-          <Bar dataKey="current" variant="gradient" />
-          <Bar dataKey="previous" variant="dotted" />
-          <Tooltip labelKey="label" valueFormatter={formatGrouped} />
-        </BarChart>
-        {/* Logos under each pair of bars, matched to BarChart's exact category geometry. */}
-        <View
-          style={{ height: 24, position: "relative" }}
-          onLayout={(event) => {
-            const next = event.nativeEvent.layout.width;
-            if (Math.abs(next - stripWidth) > 1) setStripWidth(next);
-          }}
-        >
-          {plotWidth > 0
-            ? bars.map((bar, index) => (
-                <View
-                  key={bar.platform}
-                  style={{
-                    position: "absolute",
-                    top: 4,
-                    left: SPLIT_BAR_MARGINS.left + barCenterX(index, bars.length, plotWidth) - 6,
-                    width: 12,
-                    alignItems: "center",
-                  }}
-                >
-                  <PlatformLogo platform={bar.platform} size={12} />
-                </View>
-              ))
-            : null}
-        </View>
-      </Bleed>
+    <View style={{ flex: 1, paddingBottom: 10 }}>
+      <View style={{ minHeight: 20 }}>
+        {open ? (
+          <Small tone="fg" numberOfLines={1} maxFontSizeMultiplier={BOXED_TEXT}>
+            {PLATFORM_LABEL[open.platform]} <Num maxFontSizeMultiplier={BOXED_TEXT}>{grouped(open.total)}</Num>
+            <Small tone="meta"> · Previous </Small>
+            <Num tone="meta" maxFontSizeMultiplier={BOXED_TEXT}>{grouped(open.previous)}</Num>
+          </Small>
+        ) : null}
+      </View>
+      <View style={{ flex: 1, flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+        {bars.map((bar) => (
+          <Pressable
+            key={bar.platform}
+            accessibilityRole="button"
+            accessibilityState={{ selected: bar === open }}
+            accessibilityLabel={`${PLATFORM_LABEL[bar.platform]} ${grouped(bar.total)}, previous ${grouped(bar.previous)}`}
+            onPress={() => setSelected(bar === open ? null : bar.platform)}
+            style={{ flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "flex-end", gap: 6, opacity: open && bar !== open ? 0.5 : 1 }}
+          >
+            <Num size={12} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>
+              {compact(bar.total)}
+            </Num>
+            <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3, width: "100%", maxWidth: 64 }}>
+              <View style={{ flex: 1, height: column(bar.total), borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: c.fg }} />
+              <View style={{ flex: 1, height: column(bar.previous), borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: c.rest }} />
+            </View>
+            <PlatformLogo platform={bar.platform} size={14} />
+          </Pressable>
+        ))}
+      </View>
     </View>
   );
 }
 
-function LegendSwatch({ fill, label, dotted }: { fill: string; label: string; dotted?: boolean }) {
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <View style={{ width: 8, height: 8, backgroundColor: dotted ? "transparent" : fill, borderWidth: dotted ? 1 : 0, borderColor: fill, borderStyle: dotted ? "dotted" : "solid" }} />
-      <Label size={10}>{label}</Label>
-    </View>
-  );
-}
-
-export function PlatformBody({ config, height, cols }: WidgetBodyProps) {
+export function PlatformBody({ config, cols }: WidgetBodyProps) {
   const overview = useOverview(config.range);
   const views = useMetric("views", config.range, config.platform);
+  const accent = useAccent(config);
   if (overview === undefined || views === undefined) return <Loading />;
   const platform = config.platform as Platform;
   if (overview === null || views === null || !overview.platforms.includes(platform)) return <Empty text="Not connected" />;
   const followers = overview.followersTotal[platform];
   const hasFollowers = followers !== undefined && followers > 0;
   const showViews = views.total > 0 && (cols > 1 || !hasFollowers);
+  const figures = [...(hasFollowers ? [["Followers", followers] as const] : []), ...(showViews ? [["Views", views.total] as const] : [])];
   return (
-    <View style={{ flex: 1, gap: 8 }}>
-      <View style={{ flexDirection: "row", gap: 16 }}>
-        {hasFollowers ? (
-          <View style={{ gap: 2 }}>
-            <Figure size={Math.min(30, height * 0.18)}>{compact(followers)}</Figure>
-            <Label size={10}>Followers</Label>
+    <View style={{ flex: 1, gap: 6 }}>
+      <View style={{ flexDirection: "row", gap: 20 }}>
+        {figures.map(([name, value]) => (
+          <View key={name}>
+            <Num size={24} numberOfLines={1} maxFontSizeMultiplier={BOXED_TEXT}>
+              {compact(value)}
+            </Num>
+            <Small size={12} maxFontSizeMultiplier={BOXED_TEXT}>
+              {name}
+            </Small>
           </View>
-        ) : null}
-        {showViews ? (
-          <View style={{ gap: 2 }}>
-            <Figure size={Math.min(30, height * 0.18)}>{compact(views.total)}</Figure>
-            <Label size={10}>Views</Label>
-          </View>
-        ) : null}
+        ))}
       </View>
-      {views.hasData ? (
-        <Bleed>
-          <Sparkline data={views.series} color={accentFor(config.platform, color.coral)} variant="gradient" animate style={SPARKLINE_FILL} />
-        </Bleed>
-      ) : null}
+      {views.hasData ? <ArchChart values={views.series} color={accent} /> : null}
     </View>
   );
 }
 
 type MixEntry = { platform: Platform; total: number; change: number | undefined; days: number[] };
 
-/** Each connected platform as its own coloured series: overlapping lines, stacked days, side-by-side weeks, or one bar each. */
+/** Each connected platform as its own coloured series: overlapping lines, stacked days, side-by-side weeks, or one column each. */
 export function MixBody({ config, rows, cols }: WidgetBodyProps) {
+  const c = useColors();
   const overview = useOverview(config.range);
   const chart = config.chart ?? "lines";
   const entries = useMemo<MixEntry[] | null | undefined>(() => {
@@ -268,52 +186,39 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
   const visible = useMemo(() => (focused ? [focused] : entries), [entries, focused]);
   const estimatedDays = config.metric === "views" ? overview?.pendingYouTubeDays : undefined;
 
-  const chartConfig = useMemo(
-    () =>
-      visible
-        ? Object.fromEntries(
-            visible.map((entry) => [entry.platform, { label: PLATFORM_LABEL[entry.platform], color: PLATFORM_COLOR[entry.platform] }]),
-          )
-        : {},
-    [visible],
-  );
-
-  const data = useMemo<Record<string, number | string | boolean>[]>(() => {
-    if (!entries || !overview || entries.length === 0) return [];
-    if (chart === "bars") {
-      return entries.map((entry) => ({
-        label: PLATFORM_LABEL[entry.platform],
-        estimated: entry.platform === "youtube" && !!estimatedDays?.length,
-        ...Object.fromEntries(entries.map((other) => [other.platform, other.platform === entry.platform ? entry.total : 0])),
-      }));
-    }
-    const bucket = chart === "weeks" && overview.days.length > 7 ? 7 : 1;
+  // One group per day, or per week ending today, so a shorter first week sits at the start.
+  const groups = useMemo(() => {
+    if (!overview) return [];
+    const bucket = chart === "weeks" && overview.days.length > 7 ? 7 : chart === "days" && overview.days.length > 28 ? Math.ceil(overview.days.length / 28) : 1;
     const count = Math.ceil(overview.days.length / bucket);
     return Array.from({ length: count }, (_, index) => {
-      // Buckets end on today, so a partial bucket sits at the start.
       const end = overview.days.length - (count - 1 - index) * bucket;
       const start = Math.max(0, end - bucket);
-      return {
-        label: shortDay(overview.days[start]!),
-        estimated: overview.days.slice(start, end).some((day) => estimatedDays?.includes(day)),
-        ...Object.fromEntries(entries.map((entry) => [entry.platform, entry.days.slice(start, end).reduce((a, b) => a + b, 0)])),
-      };
+      return { start, end, label: shortDay(overview.days[start]!), estimated: overview.days.slice(start, end).some((day) => estimatedDays?.includes(day)) };
     });
-  }, [entries, overview, chart, estimatedDays]);
+  }, [chart, estimatedDays, overview]);
+  const series = useMemo(
+    () => (visible ?? []).map((entry) => ({ platform: entry.platform, values: groups.map(({ start, end }) => entry.days.slice(start, end).reduce((a, b) => a + b, 0)) })),
+    [groups, visible],
+  );
 
   if (entries === undefined || overview === undefined) return <Loading />;
   if (entries === null || overview === null || entries.length === 0) return <Empty />;
 
+  const picked = chart !== "bars" && point !== null ? groups[point] : undefined;
   const isEstimate = (platform: Platform) => platform === "youtube" && !!estimatedDays?.length;
-  const formatPoint = (value: number, platform: string) => {
-    if (platform !== "youtube" || point === null || !data[point]?.estimated) return grouped(value);
+  const reading = (entry: MixEntry) => {
+    if (!picked) return `${isEstimate(entry.platform) ? "≈" : ""}${compact(entry.total)}`;
+    const value = entry.days.slice(picked.start, picked.end).reduce((a, b) => a + b, 0);
+    if (entry.platform !== "youtube" || !picked.estimated) return grouped(value);
     return value === 0 ? "Pending" : `≈${grouped(value)}`;
   };
   const showChange = chart === "bars" && (rows > 1 || cols >= 4);
+  const top = Math.max(1, ...entries.map((entry) => entry.total));
 
   return (
     <View style={{ flex: 1, gap: 8 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 4 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 2 }}>
         {entries.map((entry) => (
           <Pressable
             key={entry.platform}
@@ -322,48 +227,36 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
             accessibilityLabel={`${PLATFORM_LABEL[entry.platform]} ${isEstimate(entry.platform) ? "about " : ""}${grouped(entry.total)}`}
             accessibilityState={{ selected: focused === entry }}
             accessibilityHint={canFocus ? (focused === entry ? "Show all platforms" : "Show only this platform") : undefined}
-            hitSlop={6}
+            hitSlop={{ top: 12, bottom: 12, left: 6, right: 6 }}
             onPress={() => setSelected(focused === entry ? null : entry.platform)}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, opacity: focused && focused !== entry ? 0.6 : 1 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 5, opacity: focused && focused !== entry ? 0.5 : 1 }}
           >
-            <PlatformLogo platform={entry.platform} size={11} tint={PLATFORM_COLOR[entry.platform]} />
-            <Label size={10} tone="fg">
-              {isEstimate(entry.platform) ? "≈" : ""}
-              {compact(entry.total)}
-            </Label>
+            <PlatformLogo platform={entry.platform} size={14} tint={c.net[entry.platform]} />
+            <Num size={12} maxFontSizeMultiplier={BOXED_TEXT}>
+              {reading(entry)}
+            </Num>
             {showChange && entry.change !== undefined ? (
-              <Label size={10} tone={entry.change < 0 ? "coral" : "dim"}>
+              <Num size={12} tone={entry.change < 0 ? "danger" : "good"} maxFontSizeMultiplier={BOXED_TEXT}>
                 {signedPercent(entry.change)}
-              </Label>
+              </Num>
             ) : null}
           </Pressable>
         ))}
+        {picked ? (
+          <Num size={12} tone="soft" maxFontSizeMultiplier={BOXED_TEXT}>
+            {picked.label}
+          </Num>
+        ) : null}
       </View>
-      <Bleed>
-        {chart === "lines" ? (
-          <AreaChart data={data} config={chartConfig} style={CHART_FILL} margins={AREA_MARGINS} onHoverChange={setPoint} animate>
-            {visible?.map((entry) => (
-              <Area key={entry.platform} dataKey={entry.platform} variant="gradient" />
-            ))}
-            <Tooltip labelKey="label" valueFormatter={formatPoint} />
-          </AreaChart>
-        ) : (
-          <BarChart
-            data={data}
-            config={chartConfig}
-            stackType={chart === "weeks" ? "default" : "stacked"}
-            style={CHART_FILL}
-            margins={MIX_BAR_MARGINS}
-            onHoverChange={setPoint}
-            animate
-          >
-            {entries.map((entry) => (
-              <Bar key={entry.platform} dataKey={entry.platform} variant="gradient" />
-            ))}
-            <Tooltip labelKey="label" valueFormatter={formatPoint} />
-          </BarChart>
-        )}
-      </Bleed>
+      {chart === "bars" ? (
+        <View style={{ flex: 1, flexDirection: "row", alignItems: "flex-end", gap: 6 }}>
+          {entries.map((entry) => (
+            <View key={entry.platform} style={{ flex: 1, height: `${Math.max(4, (entry.total / top) * 100)}%`, borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: c.net[entry.platform] }} />
+          ))}
+        </View>
+      ) : (
+        <NetChart series={series} kind={chart === "lines" ? "lines" : chart === "days" ? "stack" : "group"} pick={point} onPick={setPoint} />
+      )}
     </View>
   );
 }

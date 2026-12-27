@@ -1,0 +1,155 @@
+import * as Haptics from "expo-haptics";
+import { useMemo, useState } from "react";
+import { View, type LayoutChangeEvent } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { useSharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import Svg, { Path } from "react-native-svg";
+import { bucket, columnPath, fitColumns, layoutColumns, sample } from "@shared/arches";
+import type { Platform } from "@shared/platforms";
+import { useColors } from "@/theme";
+
+export function useBox() {
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const onLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setBox((now) => (Math.abs(now.width - width) < 0.5 && Math.abs(now.height - height) < 0.5 ? now : { width, height }));
+  };
+  return [box, onLayout] as const;
+}
+
+/** Sliding sideways reads the values one by one; a tap picks one and a second tap lets go. Up and down still scrolls the page. */
+function useScrub(count: number, width: number, pick: number | null, onPick?: (index: number | null) => void) {
+  const last = useSharedValue(-1);
+  return useMemo(() => {
+    const send = (index: number) => {
+      void Haptics.selectionAsync();
+      onPick?.(index);
+    };
+    const clear = () => onPick?.(null);
+    const toggle = (index: number) => (index === pick ? clear() : send(index));
+    const at = (x: number) => {
+      "worklet";
+      return Math.max(0, Math.min(count - 1, Math.floor((x / Math.max(1, width)) * count)));
+    };
+    const slide = Gesture.Pan()
+      .enabled(onPick !== undefined && count > 0)
+      .activeOffsetX([-8, 8])
+      .failOffsetY([-12, 12])
+      .onUpdate((event) => {
+        const index = at(event.x);
+        if (index === last.get()) return;
+        last.set(index);
+        scheduleOnRN(send, index);
+      })
+      .onFinalize(() => {
+        if (last.get() === -1) return;
+        last.set(-1);
+        scheduleOnRN(clear);
+      });
+    const tap = Gesture.Tap()
+      .enabled(onPick !== undefined && count > 0)
+      .onEnd((event) => {
+        scheduleOnRN(toggle, at(event.x));
+      });
+    return Gesture.Exclusive(slide, tap);
+  }, [count, last, onPick, pick, width]);
+}
+
+/** Columns over time. The newest one is full ink, or the one under the finger. `running` is for totals that only grow. */
+export function ArchChart({
+  values, pick = null, onPick, color, running = false, label,
+}: {
+  values: readonly number[];
+  pick?: number | null;
+  onPick?: (index: number | null) => void;
+  color?: string;
+  running?: boolean;
+  label?: string;
+}) {
+  const c = useColors();
+  const [box, onLayout] = useBox();
+  const { columns, size } = useMemo(() => (running ? sample : bucket)(values, fitColumns(box.width)), [box.width, running, values]);
+  const paths = useMemo(() => layoutColumns(columns, box.width, box.height), [box, columns]);
+  const scrub = useScrub(values.length, box.width, pick, onPick);
+  const chosen = pick === null ? columns.length - 1 : Math.floor((pick + (columns.length * size - values.length)) / size);
+  const ink = color ?? c.fg;
+  return (
+    <GestureDetector gesture={scrub}>
+      <View onLayout={onLayout} collapsable={false} accessible={label !== undefined} accessibilityRole={label ? "image" : undefined} accessibilityLabel={label} style={{ flex: 1 }}>
+        {box.width > 0 ? (
+          <Svg width={box.width} height={box.height}>
+            {paths.map(({ d, index }) => (
+              <Path key={index} d={d} fill={ink} fillOpacity={index === chosen ? 1 : 0.22} />
+            ))}
+          </Svg>
+        ) : null}
+      </View>
+    </GestureDetector>
+  );
+}
+
+export type NetSeries = { platform: Platform; values: number[] };
+
+/**
+ * Several networks at once. `lines` overlaps them, `stack` puts them on top of each other, `group` side by side.
+ * One group per point in time.
+ */
+export function NetChart({ series, kind, pick, onPick }: { series: readonly NetSeries[]; kind: "lines" | "stack" | "group"; pick: number | null; onPick: (index: number | null) => void }) {
+  const c = useColors();
+  const [box, onLayout] = useBox();
+  const count = series[0]?.values.length ?? 0;
+  const scrub = useScrub(count, box.width, pick, onPick);
+  const { width, height } = box;
+  const marks = useMemo(() => {
+    if (width <= 0 || count === 0) return null;
+    if (kind === "lines") {
+      const top = Math.max(1, ...series.flatMap((entry) => entry.values));
+      const x = (index: number) => (count === 1 ? width / 2 : (index / (count - 1)) * width);
+      return series.map((entry) => {
+        const line = entry.values.map((value, index) => `${index ? "L" : "M"}${x(index).toFixed(1)} ${(height - 2 - (value / top) * (height - 6)).toFixed(1)}`).join("");
+        return (
+          <Path key={entry.platform} d={`${line}V${height}H0z`} fill={c.net[entry.platform]} fillOpacity={0.12} />
+        );
+      }).concat(
+        series.map((entry) => (
+          <Path key={`${entry.platform}-line`} d={entry.values.map((value, index) => `${index ? "L" : "M"}${x(index).toFixed(1)} ${(height - 2 - (value / top) * (height - 6)).toFixed(1)}`).join("")} stroke={c.net[entry.platform]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" fill="none" />
+        )),
+      );
+    }
+    const gap = count > 14 ? 3 : 6;
+    const slot = (width - gap * (count - 1)) / count;
+    const totals = Array.from({ length: count }, (_, index) => series.reduce((sum, entry) => sum + entry.values[index]!, 0));
+    const top = Math.max(1, ...(kind === "stack" ? totals : series.flatMap((entry) => entry.values)));
+    return Array.from({ length: count }, (_, index) => {
+      const left = index * (slot + gap);
+      const dim = pick !== null && pick !== index ? 0.3 : 1;
+      if (kind === "group") {
+        const each = (slot - (series.length - 1)) / series.length;
+        return series.map((entry, place) =>
+          entry.values[index]! > 0 ? <Path key={`${index}-${entry.platform}`} d={columnPath(left + place * (each + 1), each, (entry.values[index]! / top) * height, height)} fill={c.net[entry.platform]} fillOpacity={dim} /> : null,
+        );
+      }
+      // Tallest colour first, then shorter ones over it, so only the very top is round.
+      let filled = totals[index]!;
+      return series.map((entry) => {
+        const value = entry.values[index]!;
+        const piece = value > 0 ? <Path key={`${index}-${entry.platform}`} d={columnPath(left, slot, (filled / top) * height, height)} fill={c.net[entry.platform]} fillOpacity={dim} /> : null;
+        filled -= value;
+        return piece;
+      });
+    }).flat();
+  }, [c, count, height, kind, pick, series, width]);
+  return (
+    <GestureDetector gesture={scrub}>
+      <View onLayout={onLayout} collapsable={false} style={{ flex: 1 }}>
+        {width > 0 ? (
+          <Svg width={width} height={height}>
+            {marks}
+            {kind === "lines" && pick !== null ? <Path d={`M${count === 1 ? width / 2 : (pick / (count - 1)) * width} 0V${height}`} stroke={c.fg} strokeWidth={1} /> : null}
+          </Svg>
+        ) : null}
+      </View>
+    </GestureDetector>
+  );
+}

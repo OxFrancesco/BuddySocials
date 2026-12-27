@@ -2,58 +2,65 @@ import { useMutation, useQuery } from "convex/react";
 import { router } from "expo-router";
 import { useState } from "react";
 import { FlatList, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import type { GoalView } from "../../../convex/goals";
 import { useToday, useWide } from "@/lib/hooks";
+import { Bar } from "@/ui/bar";
+import { AddButton, Button } from "@/ui/button";
 import { Celebration } from "@/ui/celebration";
+import { EmptyPage } from "@/ui/empty";
 import { GoalCard } from "@/ui/goal-card";
-import { PlusButton } from "@/ui/plus";
-import { Body, Label } from "@/ui/text";
-import { color } from "@/theme";
+import { Num, Small } from "@/ui/text";
+import { PAD, useColors } from "@/theme";
 
 export default function Goals() {
-  const insets = useSafeAreaInsets();
+  const c = useColors();
   const today = useToday();
   const wide = useWide();
   const data = useQuery(api.goals.list, { today });
   const markCelebrated = useMutation(api.goals.markCelebrated);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const celebrate = data?.goals.find((goal) => goal.celebrate && goal._id !== dismissed) ?? null;
+  const goals = data?.goals ?? [];
+  const columns = wide ? 4 : 2;
 
   const open = (goal?: GoalView) => router.push({ pathname: "/goal/[id]", params: { id: goal?._id ?? "new" } });
 
   return (
-    <View style={{ flex: 1, backgroundColor: color.bg }}>
-      <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 16, paddingBottom: data && data.hits > 0 ? 12 : 4 }}>
-        {data && data.hits > 0 ? <Label testID="goal-hits">{data.hits} hit</Label> : null}
-      </View>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar title="Goals">
+        {data && data.hits > 0 ? (
+          <Small testID="goal-hits" tone="soft" size={14} style={{ paddingRight: 8 }}>
+            <Num size={14} tone="soft">
+              {data.hits}
+            </Num>{" "}
+            hit
+          </Small>
+        ) : null}
+      </Bar>
       <FlatList
-        key={wide ? "wide" : "narrow"}
-        data={data?.goals ?? []}
-        numColumns={wide ? 2 : 1}
-        columnWrapperStyle={wide ? { gap: 16 } : undefined}
+        key={columns}
+        data={goals}
+        numColumns={columns}
+        showsVerticalScrollIndicator={false}
+        columnWrapperStyle={{ gap: 16 }}
         keyExtractor={(goal) => goal._id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 120, gap: 16 }}
+        contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: 4, paddingBottom: goals.length > 0 ? 96 : 0, gap: 28, flexGrow: 1 }}
         renderItem={({ item }) => (
-          <View style={{ flex: 1 }}>
-            <GoalCard goal={item} onPress={() => open(item)} />
+          // Every goal keeps its column's width, also in a row that isn't full.
+          <View style={{ flexBasis: 0, flexGrow: 1, maxWidth: `${100 / columns}%`, minWidth: 0 }}>
+            <GoalCard goal={item} tall={wide} onPress={() => open(item)} />
           </View>
         )}
         ListEmptyComponent={
           data === undefined ? undefined : (
-            <Body tone="dim" style={{ paddingTop: 24 }}>
-              No goals yet.
-            </Body>
+            <EmptyPage text="No goals yet.">
+              <Button testID="first-goal" label="Set goal" onPress={() => open()} />
+            </EmptyPage>
           )
         }
       />
-      <PlusButton
-        testID="add-goal"
-        accessibilityLabel="New goal"
-        onPress={() => open()}
-        style={{ position: "absolute", right: 16, bottom: 16 }}
-      />
+      {goals.length > 0 ? <AddButton testID="add-goal" label="New goal" onPress={() => open()} /> : null}
       <Celebration
         goal={celebrate}
         onDone={() => {

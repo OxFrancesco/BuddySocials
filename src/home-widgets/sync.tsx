@@ -4,15 +4,16 @@ import { AppState, Platform } from "react-native";
 import { requestWidgetUpdate } from "react-native-android-widget";
 import { api } from "../../convex/_generated/api";
 import { isAccountSyncing } from "@/lib/sync";
-import { getWidgetToken, loadSnapshot, setWidgetToken } from "./snapshot";
+import { getWidgetToken, loadPicture, loadSnapshot, savePicture, setWidgetToken } from "./snapshot";
 import { HOME_WIDGETS, renderHomeWidget } from "./task-handler";
 
 async function refreshAll() {
   const snapshot = await loadSnapshot();
+  const picture = await loadPicture(snapshot);
   for (const widgetName of HOME_WIDGETS) {
     await requestWidgetUpdate({
       widgetName,
-      renderWidget: (info) => renderHomeWidget(widgetName, info, snapshot),
+      renderWidget: (info) => renderHomeWidget(widgetName, info, snapshot, picture),
       widgetNotFound: () => {},
     });
   }
@@ -29,6 +30,7 @@ export function HomeWidgetSync() {
   const issueToken = useMutation(api.homeWidgets.issueToken);
   const accounts = useQuery(api.accounts.list, isAuthenticated ? {} : "skip");
   const open = useQuery(api.comments.openSummary, isAuthenticated ? {} : "skip");
+  const latest = useQuery(api.dashboard.latestPost, Platform.OS === "android" && isAuthenticated ? {} : "skip");
   const issuing = useRef(false);
   const tokenReady = useRef(false);
   const ensureProfile = useMutation(api.profiles.ensure);
@@ -55,6 +57,14 @@ export function HomeWidgetSync() {
         issuing.current = false;
       });
   }, [isAuthenticated, issueToken]);
+
+  // The widget server doesn't send pictures, so the app keeps a small copy of the latest post's for the widget to use.
+  const latestId = latest?.post._id;
+  const latestUrl = latest?.post.thumbnailUrl;
+  useEffect(() => {
+    if (!latestId || !latestUrl) return;
+    void savePicture(latestId, latestUrl).then((changed) => (changed && tokenReady.current ? refreshAll() : undefined), () => {});
+  }, [latestId, latestUrl]);
 
   const now = Date.now();
   const syncing = accounts?.some((account) => isAccountSyncing(account, now)) ?? false;

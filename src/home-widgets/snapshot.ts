@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as SecureStore from "expo-secure-store";
 import type { Platform } from "@shared/platforms";
 import { convexSiteUrl } from "@/lib/config";
@@ -49,6 +50,7 @@ export type HomeSnapshot = {
 
 const TOKEN_KEY = "home-widget-token";
 const CACHE_KEY = "home-widget-snapshot";
+const PICTURE_KEY = "home-widget-picture";
 
 export async function getWidgetToken(): Promise<string | null> {
   return await SecureStore.getItemAsync(TOKEN_KEY);
@@ -98,4 +100,23 @@ export async function loadSnapshot(): Promise<HomeSnapshot | null> {
   } catch {
     return await cachedSnapshot();
   }
+}
+
+/** Keeps the latest post's thumbnail as a small JPEG, because its link expires. Resolves true when it is a new picture. */
+export async function savePicture(postId: string, url: string): Promise<boolean> {
+  const kept = await AsyncStorage.getItem(PICTURE_KEY);
+  if (kept && (JSON.parse(kept) as { postId: string }).postId === postId) return false;
+  const image = await ImageManipulator.manipulate(url).resize({ width: 320 }).renderAsync();
+  const { base64 } = await image.saveAsync({ base64: true, compress: 0.8, format: SaveFormat.JPEG });
+  if (!base64) return false;
+  await AsyncStorage.setItem(PICTURE_KEY, JSON.stringify({ postId, data: `data:image/jpeg;base64,${base64}` }));
+  return true;
+}
+
+/** The kept picture, when it belongs to the post the widget shows. */
+export async function loadPicture(snapshot: HomeSnapshot | null): Promise<string | null> {
+  const raw = snapshot?.latestPost ? await AsyncStorage.getItem(PICTURE_KEY) : null;
+  if (!raw) return null;
+  const kept = JSON.parse(raw) as { postId: string; data: string };
+  return kept.postId === snapshot?.latestPost?.id ? kept.data : null;
 }

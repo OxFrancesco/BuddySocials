@@ -1,5 +1,6 @@
 import type { WidgetTaskHandlerProps } from "react-native-android-widget";
-import { loadSnapshot, type HomeSnapshot } from "./snapshot";
+import type { Colors } from "@/theme";
+import { loadPicture, loadSnapshot, type HomeSnapshot } from "./snapshot";
 import {
   GoalsWidget,
   InboxWidget,
@@ -8,6 +9,7 @@ import {
   PlatformsWidget,
   PulseWidget,
   SetupWidget,
+  THEMES,
   ViewsWidget,
 } from "./widgets";
 
@@ -21,13 +23,19 @@ const RENDERERS = {
   Platforms: PlatformsWidget,
   Goals: GoalsWidget,
   Inbox: InboxWidget,
-  LatestPost: LatestPostWidget,
 } as const;
 
-export function renderHomeWidget(name: string, size: { width: number; height: number }, snapshot: HomeSnapshot | null) {
-  if (snapshot === null) return <SetupWidget {...size} />;
+function draw(name: string, size: { width: number; height: number }, snapshot: HomeSnapshot | null, picture: string | null, c: Colors) {
+  if (snapshot === null) return <SetupWidget {...size} c={c} />;
+  if (name === "LatestPost") return <LatestPostWidget {...size} c={c} snapshot={snapshot} picture={picture} />;
   const Widget = RENDERERS[name as keyof typeof RENDERERS] ?? ViewsWidget;
-  return <Widget {...size} snapshot={snapshot} />;
+  return <Widget {...size} c={c} snapshot={snapshot} />;
+}
+
+/** Both themes at once: Android keeps the two and switches with the phone, also while the app is closed. */
+export function renderHomeWidget(name: string, { width, height }: { width: number; height: number }, snapshot: HomeSnapshot | null, picture: string | null) {
+  const size = { width, height };
+  return { light: draw(name, size, snapshot, picture, THEMES.light), dark: draw(name, size, snapshot, picture, THEMES.dark) };
 }
 
 /** Runs headless when Android adds, resizes or refreshes a widget (every 30 minutes). */
@@ -38,7 +46,7 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
     case "WIDGET_UPDATE":
     case "WIDGET_RESIZED": {
       const snapshot = await loadSnapshot();
-      props.renderWidget(renderHomeWidget(widgetInfo.widgetName, widgetInfo, snapshot));
+      props.renderWidget(renderHomeWidget(widgetInfo.widgetName, widgetInfo, snapshot, await loadPicture(snapshot)));
       break;
     }
     default:

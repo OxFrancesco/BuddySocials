@@ -1,70 +1,76 @@
 import { Pressable, View } from "react-native";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
-import { color } from "@/theme";
+import { useColors } from "@/theme";
+import { Icon } from "./icon";
+import { PostPicture, arch } from "./picture";
 import { PlatformLogo } from "./platform-logo";
-import { Body, Label } from "./text";
+import { Body, Num, Small, Word, type Tone } from "./text";
 
 export type DraftView = FunctionReturnType<typeof api.drafts.list>[number];
 
 /** Shown only once a draft has been scheduled or sent somewhere; a plain draft needs no word. */
-export const DRAFT_STATUS_LABEL: Record<Exclude<DraftView["status"], "draft">, string> = {
-  scheduled: "Scheduled",
-  publishing: "Publishing",
-  published: "Published",
-  partial: "Partly published",
-  failed: "Failed",
+export const DRAFT_STATUS: Record<Exclude<DraftView["status"], "draft">, { label: string; tone: Tone }> = {
+  scheduled: { label: "Scheduled", tone: "fg" },
+  publishing: { label: "Publishing", tone: "working" },
+  published: { label: "Published", tone: "good" },
+  partial: { label: "Partly published", tone: "danger" },
+  failed: { label: "Failed", tone: "danger" },
 };
 
-function formatScheduled(at: number): string {
+function scheduledParts(at: number): { day: string; time: string } {
   const date = new Date(at);
-  const month = date.toLocaleString("en-US", { month: "short" });
-  const day = date.getDate();
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${month} ${day} ${hh}:${mm}`;
+  return {
+    day: `${date.toLocaleString("en-US", { month: "short" })} ${date.getDate()}`,
+    time: `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`,
+  };
 }
 
 export function DraftRow({ draft, onPress }: { draft: DraftView; onPress: () => void }) {
-  const heading = draft.title?.trim() || draft.text.trim().split("\n")[0] || "Empty draft";
+  const c = useColors();
+  const written = draft.title?.trim() || draft.text.trim().split("\n")[0];
+  const heading = written || "Empty draft";
   const platforms = [...new Set(draft.targets.map((target) => target.platform))];
-  const status = draft.status === "draft" ? null : DRAFT_STATUS_LABEL[draft.status];
-  const scheduled = draft.scheduledFor ? formatScheduled(draft.scheduledFor) : null;
+  const status = draft.status === "draft" ? null : DRAFT_STATUS[draft.status];
+  const scheduled = draft.scheduledFor ? scheduledParts(draft.scheduledFor) : null;
   const customCount = Object.keys(draft.platformText ?? {}).length;
+  const picture = draft.media.find((item) => item.kind === "image")?.url ?? draft.cover?.url ?? null;
   return (
     <Pressable
       testID={`draft-${draft._id}`}
       accessibilityRole="button"
-      accessibilityLabel={status ? `${heading}, ${status}` : heading}
+      accessibilityLabel={status ? `${heading}, ${status.label}${scheduled ? ` ${scheduled.day} ${scheduled.time}` : ""}` : heading}
       onPress={onPress}
-      style={({ pressed }) => ({
-        gap: 6,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: color.line,
-        opacity: pressed ? 0.6 : 1,
-      })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
     >
-      <Body numberOfLines={1} tone={draft.title || draft.text.trim() ? "fg" : "dim"} style={{ fontSize: 13, lineHeight: 19 }}>
-        {heading}
-      </Body>
-      {platforms.length > 0 || status || scheduled || draft.media.length > 0 ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+      {picture ? (
+        <PostPicture seed={draft._id} url={picture} style={{ ...arch(52), height: 66 }} />
+      ) : (
+        <View style={{ ...arch(52), height: 66, backgroundColor: c.accent, alignItems: "center", justifyContent: "center" }}>
+          <Icon name={draft.media[0]?.kind === "video" ? "camera" : "pencil"} size={20} color={c.soft} />
+        </View>
+      )}
+      <View style={{ flex: 1, gap: 3 }}>
+        <Body numberOfLines={2} tone={written ? "fg" : "soft"}>
+          {heading}
+        </Body>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
           {platforms.map((platform) => (
-            <PlatformLogo key={platform} platform={platform} size={11} opacity={0.7} />
+            <PlatformLogo key={platform} platform={platform} size={14} tint={c.soft} />
           ))}
-          {draft.media.length > 0 ? (
-            <Label tone="faint">
-              {draft.media[0]?.kind === "video" ? "Video" : `${draft.media.length} img`}
-            </Label>
-          ) : null}
-          {customCount > 0 ? <Label tone="faint">{customCount} tailored</Label> : null}
-          {scheduled ? <Label tone="coral">{scheduled}</Label> : null}
+          {draft.media.length > 0 ? <Small>{draft.media[0]?.kind === "video" ? "Video" : `${draft.media.length} img`}</Small> : null}
+          {customCount > 0 ? <Small>{customCount} tailored</Small> : null}
           {status && !scheduled ? (
-            <Label testID={`draft-status-${draft._id}`} tone={draft.status === "failed" ? "coral" : "dim"}>
-              {status}
-            </Label>
+            <Word testID={`draft-status-${draft._id}`} tone={status.tone}>
+              {status.label}
+            </Word>
           ) : null}
+        </View>
+      </View>
+      {scheduled ? (
+        <View style={{ alignItems: "flex-end" }}>
+          <Num>{scheduled.day}</Num>
+          <Num>{scheduled.time}</Num>
         </View>
       ) : null}
     </Pressable>

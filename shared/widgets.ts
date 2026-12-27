@@ -166,6 +166,7 @@ export function sanitizeWidget(widget: WidgetInstance): WidgetInstance | null {
 }
 
 export const DEFAULT_LAYOUT: WidgetInstance[] = [
+  { id: "top", type: "topPosts", size: "xl", config: { metric: "views", range: 28, platform: "all" } },
   { id: "views", type: "metric", size: "s", config: { metric: "views", range: 28, platform: "all" } },
   { id: "engagement", type: "metric", size: "s", config: { metric: "engagement", range: 28, platform: "all" } },
   { id: "trend", type: "trend", size: "l", config: { metric: "views", range: 90, platform: "all" } },
@@ -174,7 +175,6 @@ export const DEFAULT_LAYOUT: WidgetInstance[] = [
   { id: "split", type: "split", size: "l", config: { metric: "views", range: 28, platform: "all" } },
   { id: "followers", type: "metric", size: "s", config: { metric: "followers", range: 28, platform: "all" } },
   { id: "youtube", type: "platform", size: "s", config: { metric: "views", range: 28, platform: "youtube" } },
-  { id: "top", type: "topPosts", size: "l", config: { metric: "views", range: 28, platform: "all" } },
   { id: "latest", type: "latestPost", size: "m", config: { metric: "views", range: 28, platform: "all" } },
 ];
 

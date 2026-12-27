@@ -1,70 +1,40 @@
 import { router } from "expo-router";
 import { Pressable, View } from "react-native";
-import { Sparkline } from "react-native-dither-kit";
 import { api } from "../../convex/_generated/api";
 import { compact, relativeTime } from "@shared/format";
-import { PLATFORM_COLOR } from "@shared/platforms";
 import { useHour, useNow, useToday } from "@/lib/hooks";
 import { useSyncedQuery } from "@/lib/sync";
 import { Byline } from "@/ui/byline";
-import { GoalCard } from "@/ui/goal-card";
-import { Thumb } from "@/ui/thumb";
-import { Body, Figure, Label } from "@/ui/text";
-import { Empty, Loading, TILE_PAD } from "./frame";
+import { ArchChart } from "@/ui/chart";
+import { GoalLine } from "@/ui/goal-card";
+import { Face, PostPicture, arch } from "@/ui/picture";
+import { Body, Num, Small } from "@/ui/text";
+import { BOXED_TEXT, useColors } from "@/theme";
+import { Crowd } from "./crowd";
+import { Empty, Loading } from "./frame";
 import type { WidgetBodyProps } from "./stats";
 
 function platformArg(platform: WidgetBodyProps["config"]["platform"]) {
   return platform === "all" ? {} : { platform };
 }
 
-export function TopPostsBody({ config, height, cols }: WidgetBodyProps) {
+/** Top posts: the line of people. */
+export function TopPostsBody({ config, cols }: WidgetBodyProps) {
   const hour = useHour();
-  const rowHeight = 44;
-  // Frame consumes 60px (32 padding + 4 border + ~14 title + 10 gap); leave 4px headroom for font metrics.
-  const perColumn = Math.max(1, Math.floor((height - 64) / rowHeight));
-  const columns = cols >= 4 ? 2 : 1;
+  const most = cols > 2 ? 7 : 5;
   const posts = useSyncedQuery(api.dashboard.topPosts, {
     since: hour - config.range * 86_400_000,
     metric: config.metric,
-    limit: perColumn * columns,
+    limit: most,
     ...platformArg(config.platform),
   });
   if (posts === undefined) return <Loading />;
   if (posts.length === 0) return <Empty text="No posts in this period" />;
-  const metric = config.metric === "followers" ? "views" : config.metric;
-  const groups = Array.from({ length: columns }, (_, index) => posts.slice(index * perColumn, (index + 1) * perColumn));
-  return (
-    <View style={{ flex: 1, flexDirection: "row", gap: 16 }}>
-      {groups.map((group, groupIndex) => (
-        <View key={groupIndex} style={{ flex: 1 }}>
-          {group.map((post, index) => (
-            <Pressable
-              key={post._id}
-              onPress={() => router.push({ pathname: "/post/[id]", params: { id: post._id } })}
-              style={({ pressed }) => ({ height: rowHeight, flexDirection: "row", alignItems: "center", gap: 10, opacity: pressed ? 0.6 : 1 })}
-            >
-              <Label size={11} tone="faint" style={{ width: 16 }}>
-                {groupIndex * perColumn + index + 1}
-              </Label>
-              <Thumb seed={post._id} url={post.thumbnailUrl} size={32} />
-              <View style={{ flex: 1 }}>
-                <Body numberOfLines={1} style={{ fontSize: 13, lineHeight: 18 }}>
-                  {post.title ?? post.text ?? "Untitled"}
-                </Body>
-                <Byline platform={post.platform} accountId={post.accountId} parts={[]} />
-              </View>
-              <Body numberOfLines={1} style={{ fontSize: 13, flexShrink: 0 }}>
-                {compact(post[metric] ?? 0)}
-              </Body>
-            </Pressable>
-          ))}
-        </View>
-      ))}
-    </View>
-  );
+  return <Crowd posts={posts} metric={config.metric} most={most} />;
 }
 
 export function LatestPostBody({ config, rows }: WidgetBodyProps) {
+  const c = useColors();
   const now = useNow();
   const latest = useSyncedQuery(api.dashboard.latestPost, platformArg(config.platform));
   if (latest === undefined) return <Loading />;
@@ -75,37 +45,40 @@ export function LatestPostBody({ config, rows }: WidgetBodyProps) {
     ["Likes", post.likes],
     ["Comments", post.comments],
   ].filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0);
+  const growth = curve.length > 2;
+  const small = rows === 1;
   return (
     <Pressable
       testID="latest-post"
+      accessibilityRole="button"
       onPress={() => router.push({ pathname: "/post/[id]", params: { id: post._id } })}
-      style={({ pressed }) => ({ flex: 1, gap: 10, opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ flex: 1, gap: 8, opacity: pressed ? 0.7 : 1 })}
     >
       <View style={{ flexDirection: "row", gap: 12 }}>
-        <Thumb seed={post._id} url={post.thumbnailUrl} size={rows === 1 ? 40 : 56} />
+        <PostPicture seed={post._id} url={post.thumbnailUrl} style={{ ...arch(small ? 38 : 56), height: small ? 48 : 72 }} />
         <View style={{ flex: 1, gap: 2 }}>
-          <Body numberOfLines={2} style={{ fontSize: 13, lineHeight: 18 }}>
+          <Body size={14} numberOfLines={small ? 1 : 2} maxFontSizeMultiplier={BOXED_TEXT}>
             {post.title ?? post.text ?? "Untitled"}
           </Body>
-          <Byline platform={post.platform} accountId={post.accountId} parts={[relativeTime(post.publishedAt, now)]} />
+          <Byline platform={post.platform} accountId={post.accountId} age={relativeTime(post.publishedAt, now)} />
         </View>
       </View>
-      {rows > 1 && curve.length > 2 ? (
-        <View style={{ flex: 1, marginHorizontal: -TILE_PAD }}>
-          <Sparkline data={curve} color={PLATFORM_COLOR[post.platform]} variant="gradient" animate style={{ flex: 1, minHeight: 0, height: undefined }} />
-        </View>
-      ) : null}
-      <View style={{ flex: rows > 1 ? 0 : 1, flexDirection: "row", gap: 14, alignItems: "flex-end" }}>
-        {(rows === 1 && curve.length > 2 ? stats.slice(0, 2) : stats).map(([label, value]) => (
-          <View key={label} style={{ gap: 2 }}>
-            <Figure size={rows === 1 ? 18 : 22}>{compact(value)}</Figure>
-            <Label size={10}>{label}</Label>
+      {small || !growth ? null : <ArchChart values={curve} running color={c.net[post.platform]} />}
+      <View style={{ flex: small || !growth ? 1 : 0, flexDirection: "row", gap: 20, alignItems: "flex-end", paddingBottom: small && growth ? 0 : 12 }}>
+        {(small && growth ? stats.slice(0, 2) : stats).map(([label, value]) => (
+          <View key={label} style={{ paddingBottom: small && growth ? 10 : 0 }}>
+            <Num size={20} maxFontSizeMultiplier={BOXED_TEXT}>
+              {compact(value)}
+            </Num>
+            <Small size={12} maxFontSizeMultiplier={BOXED_TEXT}>
+              {label}
+            </Small>
           </View>
         ))}
-        {rows === 1 && curve.length > 2 ? (
-          // One row: the growth curve fills the space beside the numbers, out to the tile edge.
-          <View style={{ flex: 1, minWidth: 56, alignSelf: "stretch", marginRight: -TILE_PAD, marginBottom: -TILE_PAD, marginTop: 4 }}>
-            <Sparkline data={curve} color={PLATFORM_COLOR[post.platform]} variant="gradient" animate style={{ flex: 1, minHeight: 0, height: undefined }} />
+        {small && growth ? (
+          // One row: the growth fills the space beside the numbers.
+          <View style={{ flex: 1, minWidth: 56, alignSelf: "stretch", marginTop: 4 }}>
+            <ArchChart values={curve} running color={c.net[post.platform]} />
           </View>
         ) : null}
       </View>
@@ -118,27 +91,26 @@ export function InboxBody({ config, rows }: WidgetBodyProps) {
   const summary = useSyncedQuery(api.comments.openSummary, platformArg(config.platform));
   if (summary === undefined) return <Loading />;
   if (summary.count === 0) return <Empty text="All caught up" />;
-  const show = rows === 1 ? 2 : 3;
   return (
     <Pressable
       testID="inbox-widget"
+      accessibilityRole="button"
       onPress={() => router.navigate("/inbox")}
-      style={({ pressed }) => ({ flex: 1, flexDirection: rows === 1 ? "row" : "column", gap: 16, opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ flex: 1, flexDirection: rows === 1 ? "row" : "column", alignItems: rows === 1 ? "center" : "stretch", gap: 18, paddingBottom: 12, opacity: pressed ? 0.7 : 1 })}
     >
-      <View style={{ justifyContent: rows === 1 ? "flex-end" : "flex-start" }}>
-        <Figure size={rows === 1 ? 34 : 40}>{summary.count >= 100 ? "99+" : summary.count}</Figure>
-      </View>
-      <View style={{ flex: 1, gap: 8, justifyContent: "flex-end" }}>
-        {summary.latest.slice(0, show).map((comment) => (
-          <View key={comment._id} style={{ gap: 2 }}>
-            <Byline
-              platform={comment.platform}
-              accountId={comment.accountId}
-              parts={[comment.authorHandle ?? comment.authorName, relativeTime(comment.publishedAt, now)]}
-            />
-            <Body numberOfLines={1} style={{ fontSize: 13, lineHeight: 18 }}>
-              {comment.text}
-            </Body>
+      <Num size={40} maxFontSizeMultiplier={BOXED_TEXT}>
+        {summary.count >= 100 ? "99+" : summary.count}
+      </Num>
+      <View style={{ flex: 1, gap: 10, justifyContent: rows === 1 ? "center" : "flex-end" }}>
+        {summary.latest.slice(0, rows === 1 ? 2 : 3).map((comment) => (
+          <View key={comment._id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Face name={comment.authorHandle ?? comment.authorName} size={rows === 1 ? 24 : 32} />
+            <View style={{ flex: 1 }}>
+              <Body size={14} numberOfLines={1} maxFontSizeMultiplier={BOXED_TEXT}>
+                {comment.text}
+              </Body>
+              {rows === 1 ? null : <Byline platform={comment.platform} accountId={comment.accountId} age={relativeTime(comment.publishedAt, now)} />}
+            </View>
           </View>
         ))}
       </View>
@@ -152,15 +124,16 @@ export function GoalsBody({ height }: WidgetBodyProps) {
   if (data === undefined) return <Loading />;
   const active = (data?.goals ?? []).filter((goal) => goal.state !== "missed");
   if (active.length === 0) return <Empty text="No goals yet" />;
-  const fit = Math.max(1, Math.floor((height - 46) / 48));
+  const fit = Math.max(1, Math.floor((height - 46) / 46));
   return (
     <Pressable
       testID="goals-widget"
+      accessibilityRole="button"
       onPress={() => router.navigate("/goals")}
-      style={({ pressed }) => ({ flex: 1, gap: 14, justifyContent: "flex-end", opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ flex: 1, gap: 12, justifyContent: "center", paddingBottom: 10, opacity: pressed ? 0.7 : 1 })}
     >
       {active.slice(0, fit).map((goal) => (
-        <GoalCard key={goal._id} goal={goal} compactCard />
+        <GoalLine key={goal._id} goal={goal} />
       ))}
     </Pressable>
   );

@@ -3,17 +3,19 @@ import type { FunctionReturnType } from "convex/server";
 import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Alert, Pressable, TextInput, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { KIND_LABEL, MAX_PRODUCTS, settleOverview, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
 import { api } from "../../convex/_generated/api";
 import { useNow } from "@/lib/hooks";
-import { color, font } from "@/theme";
+import { PAD, useColors } from "@/theme";
 import { Button } from "./button";
 import { Chips } from "./chips";
+import { Busy } from "./empty";
+import { Field } from "./field";
 import { PlatformLogo } from "./platform-logo";
-import { Body, Display, Label } from "./text";
+import { Body, Display, Num, Small, Strong, Word } from "./text";
 
 type Overview = ReturnType<typeof settleOverview<NonNullable<FunctionReturnType<typeof api.agent.overview>>>>;
 type Product = Overview["products"][number];
@@ -53,12 +55,11 @@ function AddProduct({ onAdded }: { onAdded: (id: string) => void }) {
     setBusy(false);
   };
   return (
-    <View style={{ gap: 12 }}>
-      <TextInput
+    <View style={{ gap: 12, alignItems: "flex-start" }}>
+      <Field
         testID="product-url"
         accessibilityLabel="Website or app link"
         placeholder="Website or app link"
-        placeholderTextColor={color.faint}
         value={url}
         onChangeText={setUrl}
         onSubmitEditing={() => void submit()}
@@ -66,36 +67,45 @@ function AddProduct({ onAdded }: { onAdded: (id: string) => void }) {
         autoCorrect={false}
         inputMode="url"
         returnKeyType="go"
-        style={{ height: 48, borderWidth: 2, borderColor: color.fg, paddingHorizontal: 12, color: color.fg, fontFamily: font.mono, fontSize: 14 }}
+        style={{ alignSelf: "stretch" }}
       />
-      <Button testID="add-product" variant="primary" label={busy ? "Adding" : "Find ideas"} disabled={busy || !url.trim()} onPress={() => void submit()} style={{ alignSelf: "flex-start" }} />
+      <Button testID="add-product" variant="primary" label={busy ? "Adding" : "Find ideas"} disabled={busy || !url.trim()} onPress={() => void submit()} />
     </View>
   );
 }
 
-function SourcePost({ post }: { post: Trend["posts"][number] }) {
-  const facts = [post.author ? `@${post.author.replace(/^@/, "")}` : null, post.views !== undefined ? `${shortCount(post.views)} views` : null].filter(Boolean).join(" · ");
+function SourcePost({ post, first }: { post: Trend["posts"][number]; first: boolean }) {
+  const c = useColors();
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={`Open on ${PLATFORM_LABEL[post.platform]}: ${post.text}`}
       onPress={() => void WebBrowser.openBrowserAsync(post.url)}
-      style={({ pressed }) => ({ flexDirection: "row", gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: color.line, opacity: pressed ? 0.6 : 1 })}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 8, borderTopWidth: first ? 0 : 1, borderTopColor: c.border, opacity: pressed ? 0.6 : 1 })}
     >
-      <View style={{ paddingTop: 3 }}>
-        <PlatformLogo platform={post.platform} size={14} />
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Body numberOfLines={2} style={{ fontSize: 12, lineHeight: 18 }}>
+      <PlatformLogo platform={post.platform} size={16} />
+      <View style={{ flex: 1 }}>
+        <Body size={14} numberOfLines={2}>
           {post.text}
         </Body>
-        {facts ? <Label tone="faint">{facts}</Label> : null}
+        {post.author || post.views !== undefined ? (
+          <Small numberOfLines={1}>
+            {post.author ? `@${post.author.replace(/^@/, "")}` : null}
+            {post.author && post.views !== undefined ? " · " : null}
+            {post.views !== undefined ? (
+              <>
+                <Num tone="meta">{shortCount(post.views)}</Num> views
+              </>
+            ) : null}
+          </Small>
+        ) : null}
       </View>
     </Pressable>
   );
 }
 
 function TrendCard({ product, trend, making }: { product: Product; trend: Trend; making: AgentKind[] }) {
+  const c = useColors();
   const make = useMutation(api.agent.make);
   const [asked, setAsked] = useState<AgentKind | null>(null);
   const start = async (kind: AgentKind) => {
@@ -105,26 +115,48 @@ function TrendCard({ product, trend, making }: { product: Product; trend: Trend;
   };
   const busy = (kind: AgentKind) => asked === kind || making.includes(kind);
   return (
-    <View testID={`trend-${trend._id}`} style={{ borderWidth: 2, borderColor: color.line, padding: 16, gap: 12 }}>
+    <View testID={`trend-${trend._id}`} style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 24, gap: 10 }}>
       <Display size={22}>{trend.title}</Display>
-      <Body style={{ fontSize: 13, lineHeight: 20 }}>{trend.angle}</Body>
+      <Body>{trend.angle}</Body>
       <View>
-        {trend.posts.map((post) => (
-          <SourcePost key={post.url} post={post} />
+        {trend.posts.map((post, index) => (
+          <SourcePost key={post.url} post={post} first={index === 0} />
         ))}
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-        <Button testID={`make-images-${trend._id}`} size="sm" label={busy("images") ? "Making" : "Make images"} disabled={busy("images")} onPress={() => void start("images")} />
-        <Button testID={`make-text-${trend._id}`} size="sm" label={busy("text") ? "Writing" : "Write posts"} disabled={busy("text")} onPress={() => void start("text")} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Button testID={`make-images-${trend._id}`} label={busy("images") ? "Making" : "Make images"} disabled={busy("images")} onPress={() => void start("images")} />
+        <Button testID={`make-text-${trend._id}`} label={busy("text") ? "Writing" : "Write posts"} disabled={busy("text")} onPress={() => void start("text")} />
       </View>
     </View>
   );
 }
 
 function MadePost({ post, title }: { post: AgentPost; title: string }) {
+  const c = useColors();
   const dismiss = useMutation(api.agent.dismiss);
   const ready = post.state === "ready" && post.draftId !== null;
-  const state = post.state === "making" ? "Making post" : post.state === "failed" ? (post.error ?? "Failed") : "Draft ready";
+  const failed = post.state === "failed";
+  const state = post.state === "making" ? "Making post" : failed ? (post.error ?? "Failed") : "Draft ready";
+  const words = (
+    <View style={{ flex: 1, gap: 2 }}>
+      <Strong numberOfLines={1}>{title}</Strong>
+      <Small>{KIND_LABEL[post.kind]}</Small>
+      {failed ? (
+        <Body size={14} tone="danger">
+          {state}
+        </Body>
+      ) : null}
+    </View>
+  );
+  const row = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border } as const;
+  if (failed) {
+    return (
+      <View testID={`made-${post._id}`} style={row}>
+        {words}
+        <Button testID={`dismiss-${post._id}`} label="Dismiss" accessibilityLabel={`Dismiss ${title}`} onPress={() => void ask(dismiss({ agentPostId: post._id }))} />
+      </View>
+    );
+  }
   return (
     <Pressable
       testID={`made-${post._id}`}
@@ -132,15 +164,10 @@ function MadePost({ post, title }: { post: AgentPost; title: string }) {
       accessibilityLabel={`${title}, ${state}`}
       disabled={post.state === "making"}
       onPress={() => (ready ? router.push({ pathname: "/draft/[id]", params: { id: post.draftId! } }) : void ask(dismiss({ agentPostId: post._id })))}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: color.line, opacity: pressed ? 0.6 : 1 })}
+      style={({ pressed }) => ({ ...row, opacity: pressed ? 0.6 : 1 })}
     >
-      <View style={{ flex: 1, gap: 4 }}>
-        <Body numberOfLines={1} style={{ fontSize: 13, lineHeight: 19 }}>
-          {title}
-        </Body>
-        <Label tone={ready ? "coral" : "dim"}>{`${KIND_LABEL[post.kind]} · ${state}`}</Label>
-      </View>
-      {post.state === "failed" ? <Label tone="fg">Dismiss</Label> : null}
+      {words}
+      <Word tone={ready ? "info" : "working"}>{state}</Word>
     </Pressable>
   );
 }
@@ -158,8 +185,8 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
   const waiting = product.status === "reading" ? "Reading the page" : product.searching ? "Finding popular posts" : null;
   const problem = product.status === "failed" ? product.error : product.trendsError;
   return (
-    <View style={{ gap: 16 }}>
-      {product.summary ? <Body>{product.summary}</Body> : null}
+    <View style={{ gap: 20 }}>
+      {product.summary ? <Body tone="soft">{product.summary}</Body> : null}
       {posts.length > 0 ? (
         <View>
           {posts.map((post) => (
@@ -167,26 +194,20 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
           ))}
         </View>
       ) : null}
-      {waiting ? (
-        <Body testID="agent-waiting" tone="dim" accessibilityLiveRegion="polite">
-          {waiting}
-        </Body>
-      ) : null}
-      {problem && !waiting ? <Body tone="coral">{problem}</Body> : null}
+      {waiting ? <Busy testID="agent-waiting" text={waiting} /> : null}
+      {problem && !waiting ? <Body tone="danger">{problem}</Body> : null}
       {product.trends.map((trend) => (
         <TrendCard key={trend._id} product={product} trend={trend} making={posts.filter((post) => post.trendId === trend._id && post.state === "making").map((post) => post.kind)} />
       ))}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {waiting ? null : (
           <Button
             testID="find-trends"
-            size="sm"
-            variant="outline"
             label={product.status === "failed" ? "Try again" : "Refresh ideas"}
             onPress={() => void ask(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
           />
         )}
-        <Button testID="remove-product" size="sm" variant="ghost" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={confirmRemove} />
+        <Button testID="remove-product" variant="ghost" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={confirmRemove} />
       </View>
     </View>
   );
@@ -202,11 +223,12 @@ export function Ideas({ visible }: { visible: boolean }) {
   const product = data.products.find((item) => item._id === chosen) ?? data.products[0] ?? null;
   const adding = product === null || chosen === "new";
   return (
-    <KeyboardAwareScrollView testID="ideas" bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 120, gap: 16 }}>
+    <KeyboardAwareScrollView testID="ideas" bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: 48, gap: 16, width: "100%", maxWidth: 600 }}>
       {data.products.length > 0 ? (
         <Chips
           scroll
-          bleed={16}
+          bleed={PAD}
+          label="Product"
           testIDPrefix="product"
           options={[
             ...data.products.map((item) => ({ value: item._id as string, label: item.name ?? hostOf(item.url) })),
@@ -217,7 +239,7 @@ export function Ideas({ visible }: { visible: boolean }) {
         />
       ) : null}
       {!data.available ? (
-        <Body tone="dim">Ideas aren't available yet.</Body>
+        <Body tone="soft">Ideas aren't available yet.</Body>
       ) : adding ? (
         <AddProduct onAdded={setChosen} />
       ) : (

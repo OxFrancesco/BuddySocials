@@ -1,27 +1,29 @@
 import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { PLATFORMS, PLATFORM_LABEL, type Platform } from "@shared/platforms";
-import { color, font } from "@/theme";
+import { TOUCH, corner, font, useColors } from "@/theme";
 import { PlatformLogo } from "./platform-logo";
-import { Label } from "./text";
 
-/** With an icon, the chip shows only the icon and the label becomes its accessible name. */
-type Option<T extends string | number> = { value: T; label: string; icon?: (tint: string) => ReactNode };
+/** With an icon, only the icon shows and the label becomes its accessible name. */
+export type Option<T extends string | number> = { value: T; label: string; icon?: (tint: string) => ReactNode };
 
-/** "All" plus one logo chip per platform. */
-export function platformOptions(withAll: false): Option<Platform>[];
-export function platformOptions(withAll?: true): Option<Platform | "all">[];
-export function platformOptions(withAll = true): Option<Platform | "all">[] {
-  const logos = PLATFORMS.map((platform) => ({
+/** "All" plus one logo per platform. */
+export function platformOptions(withAll: false, list?: readonly Platform[]): Option<Platform>[];
+export function platformOptions(withAll?: true, list?: readonly Platform[]): Option<Platform | "all">[];
+export function platformOptions(withAll = true, list: readonly Platform[] = PLATFORMS): Option<Platform | "all">[] {
+  const logos = list.map((platform) => ({
     value: platform,
     label: PLATFORM_LABEL[platform],
-    icon: (tint: string) => <PlatformLogo platform={platform} size={14} tint={tint} />,
+    icon: (tint: string) => <PlatformLogo platform={platform} size={18} tint={tint} />,
   }));
   return withAll ? [{ value: "all", label: "All" }, ...logos] : logos;
 }
 
-/** Segmented choice. Active item: coral fill, black text. Others: 2px grey outline. */
+/**
+ * One choice out of a few. What is chosen gets a soft fill; nothing else is drawn. Each choice is a full 44 by 44,
+ * even where its fill is smaller. Words that don't fit wrap onto the next line, or scroll with `scroll`.
+ */
 export function Chips<T extends string | number>({
   options,
   value,
@@ -29,14 +31,18 @@ export function Chips<T extends string | number>({
   scroll = false,
   bleed = 0,
   testIDPrefix,
+  label,
 }: {
   options: readonly Option<T>[];
-  value: T;
+  value: T | null;
   onChange: (value: T) => void;
   scroll?: boolean;
+  /** How far the row runs past its box on each side, so it can scroll under the edge of the screen. */
   bleed?: number;
   testIDPrefix?: string;
+  label?: string;
 }) {
+  const c = useColors();
   const items = options.map((option) => {
     const active = option.value === value;
     return (
@@ -51,23 +57,20 @@ export function Chips<T extends string | number>({
           void Haptics.selectionAsync();
           onChange(option.value);
         }}
-        hitSlop={{ top: 6, bottom: 6 }}
-        style={{
-          height: 32,
-          paddingHorizontal: option.icon ? 10 : 12,
-          justifyContent: "center",
-          borderWidth: 2,
-          borderColor: active ? color.coral : color.line,
-          backgroundColor: active ? color.coral : "transparent",
-        }}
+        style={{ minHeight: TOUCH, minWidth: TOUCH, alignItems: "center", justifyContent: "center" }}
       >
-        {option.icon ? (
-          option.icon(active ? color.bg : color.fg)
-        ) : (
-          <Label size={11} tone={active ? "bg" : "fg"} style={{ fontFamily: font.monoBold }}>
-            {option.label}
-          </Label>
-        )}
+        <View
+          style={[
+            { minHeight: 36, minWidth: 40, paddingHorizontal: option.icon ? 0 : 12, paddingVertical: 4, alignItems: "center", justifyContent: "center", backgroundColor: active ? c.accent : "transparent" },
+            corner,
+          ]}
+        >
+          {option.icon ? (
+            option.icon(active ? c.fg : c.soft)
+          ) : (
+            <Text style={{ fontFamily: font.medium, fontSize: 15, lineHeight: 20, color: active ? c.fg : c.soft }}>{option.label}</Text>
+          )}
+        </View>
       </Pressable>
     );
   });
@@ -76,12 +79,24 @@ export function Chips<T extends string | number>({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={bleed ? { marginHorizontal: -bleed } : undefined}
-        contentContainerStyle={{ gap: 8, paddingHorizontal: bleed }}
+        keyboardShouldPersistTaps="handled"
+        accessibilityLabel={label}
+        style={{ marginHorizontal: -bleed, flexGrow: 0 }}
+        contentContainerStyle={{ paddingHorizontal: Math.max(0, bleed - 2) }}
       >
         {items}
       </ScrollView>
     );
   }
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{items}</View>;
+  // The fill starts 2 inside its touch area; pulling the row back lines the first one up with the text above and below.
+  return (
+    <View accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -2 }}>
+      {items}
+    </View>
+  );
+}
+
+/** Which network to show. All seven fit on the cover screen at 44 each. */
+export function PlatformFilter({ value, onChange, testIDPrefix }: { value: Platform | "all"; onChange: (value: Platform | "all") => void; testIDPrefix?: string }) {
+  return <Chips label="Platform" testIDPrefix={testIDPrefix} options={platformOptions()} value={value} onChange={onChange} />;
 }

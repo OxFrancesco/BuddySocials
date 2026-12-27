@@ -4,8 +4,8 @@ import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Image, Pressable, TextInput, View } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { Alert, Image, Pressable, ScrollView, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -28,12 +28,17 @@ import {
 } from "@shared/drafts";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
 import { NO_EDIT, downloadImage, formatDuration, isEdited, renderImage, sizeOf, uploadFile, type ImageEdit, type LocalImage } from "@/lib/media";
+import { useWide } from "@/lib/hooks";
+import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
+import { Chips } from "@/ui/chips";
+import { Field } from "@/ui/field";
+import { Icon } from "@/ui/icon";
 import { MediaEditor } from "@/ui/media-editor";
+import { Face, arch } from "@/ui/picture";
 import { PlatformLogo } from "@/ui/platform-logo";
-import { PlusGlyph } from "@/ui/plus";
-import { Body, Label } from "@/ui/text";
-import { color, font } from "@/theme";
+import { Body, Num, Small, Strong, Word } from "@/ui/text";
+import { PAD, TOUCH, corner, font, useColors } from "@/theme";
 
 /** A file as the server recorded it. */
 type Media = {
@@ -67,7 +72,10 @@ type CoverState = {
 
 type CopyTab = "core" | Platform;
 
-const THUMB = 88;
+const VISIBILITY_LABEL: Record<YoutubeVisibility, string> = { public: "Public", unlisted: "Unlisted", private: "Private" };
+
+/** Four pictures, or three and the two buttons, fit on the cover screen in one row. */
+const SHOT = { width: 76, height: 104 } as const;
 
 class Refusal extends Error {}
 
@@ -124,7 +132,10 @@ function tomorrowAt(hour: number): number {
 
 export default function DraftEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const c = useColors();
+  const wide = useWide();
   const insets = useSafeAreaInsets();
+  const [footer, setFooter] = useState(0);
   const convex = useConvex();
   const drafts = useQuery(api.drafts.list, {});
   const accounts = useQuery(api.accounts.list, {});
@@ -530,184 +541,200 @@ export default function DraftEditor() {
     }
   }
 
-  return (
-    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
-      <KeyboardAwareScrollView
-        style={{ backgroundColor: color.bg }}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingTop: 12, paddingBottom: insets.bottom + 32, paddingHorizontal: 16, gap: 20 }}
-      >
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-        <Button testID="close-draft" size="sm" variant="outline" label="Close" onPress={() => router.back()} />
-        {done ? null : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>
-            <Button testID="save-draft" size="sm" label="Save" disabled={!canSave} onPress={() => void saveAndClose()} />
-            <Button
-              testID="schedule-draft"
-              size="sm"
-              variant="outline"
-              label={existing?.scheduledFor ? "Scheduled" : "Schedule"}
-              disabled={!canPublish}
-              onPress={() => setShowSchedule((prev) => !prev)}
-            />
-            <Button
-              testID="publish-draft"
-              size="sm"
-              variant="primary"
-              label={failed ? "Try again" : "Publish"}
-              disabled={!canPublish}
-              onPress={() => void confirmPublish()}
-            />
+  const scheduled = existing?.scheduledFor ?? null;
+  const previews = selected.map((account) => {
+    const resolved = textForPlatform(text, account.platform, cleanOverrides).trim();
+    const yt = account.platform === "youtube" ? youtubeTitle(resolved, media[0]?.filename, title) : null;
+    const pictures = tiles.filter((tile) => tile.kind === "image" && tile.preview);
+    const shown = pictures.length > 0 ? pictures.map((tile) => tile.preview!) : cover?.preview ? [cover.preview] : [];
+    return (
+      <View key={account._id} testID={`preview-${account.platform}`} style={{ gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Face name={account.handle} size={32} />
+          <View style={{ flex: 1 }}>
+            <Strong numberOfLines={1}>{account.handle}</Strong>
+            {account.platform === "youtube" ? <Small>{VISIBILITY_LABEL[youtubeVisibility]}</Small> : null}
           </View>
-        )}
-      </View>
-
-      {existing?.scheduledFor ? (
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderWidth: 2, borderColor: color.coral, padding: 10, gap: 10 }}>
-          <Label tone="coral">Scheduled · {formatWhen(existing.scheduledFor)}</Label>
-          <Button size="sm" variant="ghost" label="Cancel" disabled={busy} onPress={() => void clearSchedule()} />
+          <PlatformLogo platform={account.platform} size={18} />
         </View>
-      ) : null}
-
-      {showSchedule && !locked ? (
-        <View style={{ borderWidth: 2, borderColor: color.line, padding: 12, gap: 10 }}>
-          <Label tone="dim">Publish automatically</Label>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Button size="sm" variant="outline" label="In 1 hour" disabled={busy} onPress={() => void scheduleAt(Date.now() + 3_600_000)} />
-            <Button size="sm" variant="outline" label="In 3 hours" disabled={busy} onPress={() => void scheduleAt(Date.now() + 3 * 3_600_000)} />
-            <Button size="sm" variant="outline" label="Tomorrow 09:00" disabled={busy} onPress={() => void scheduleAt(tomorrowAt(9))} />
-            <Button size="sm" variant="outline" label="Tomorrow 18:00" disabled={busy} onPress={() => void scheduleAt(tomorrowAt(18))} />
+        {yt ? <Strong size={16}>{yt}</Strong> : null}
+        <Body tone={resolved ? "fg" : "meta"}>{resolved || "(No text)"}</Body>
+        {shown.length > 0 ? (
+          <View style={[{ flexDirection: "row", gap: 4, height: 220, overflow: "hidden" }, corner]}>
+            {shown.slice(0, 3).map((uri) => (
+              <Image key={uri} source={{ uri }} resizeMode="cover" style={{ flex: 1, height: "100%" }} />
+            ))}
           </View>
+        ) : null}
+      </View>
+    );
+  });
+
+  const form = (
+    <KeyboardAwareScrollView
+      bottomOffset={footer + 16}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingTop: 12, paddingBottom: 32 + (done ? insets.bottom : 0), paddingHorizontal: PAD, gap: 20 }}
+    >
+      {tiles.length > 0 || !locked ? (
+        <View style={{ gap: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {tiles.map((tile, index) => {
+              const name = `${tile.kind === "video" ? "Video" : "Image"} ${index + 1}`;
+              const editable = !locked && tile.kind === "image" && tile.state === "ready";
+              const retry = tile.state === "failed" && tile.picked ? tile.picked : null;
+              const tileStatus =
+                tile.state === "failed" ? "Retry" : tile.state === "uploading" ? (tile.progress > 0 ? `${Math.round(tile.progress * 100)}%` : "Uploading") : null;
+              const picture = tile.kind === "image" ? tile.preview : (cover?.preview ?? null);
+              const note = tileStatus ?? (tile.duration ? formatDuration(tile.duration) : null);
+              return (
+                <View key={tile.key} style={SHOT}>
+                  <Pressable
+                    testID={retry ? `draft-media-retry-${index}` : `draft-media-edit-${index}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={retry ? `${name} failed. Try again` : editable ? `Edit ${name}` : tileStatus ? `${name}, ${tileStatus}` : name}
+                    disabled={!retry && !editable}
+                    onPress={() => (retry ? void start(tile.key, retry) : void openEditor(tile))}
+                    style={({ pressed }) => ({ ...arch(SHOT.width), height: SHOT.height, overflow: "hidden", backgroundColor: c.accent, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.7 : 1 })}
+                  >
+                    {picture ? (
+                      <Image testID={`draft-media-${index}`} source={{ uri: picture }} resizeMode="cover" style={{ position: "absolute", width: SHOT.width, height: SHOT.height, opacity: tile.state === "ready" ? 1 : 0.45 }} />
+                    ) : (
+                      <View testID={`draft-media-${index}`}>
+                        <Icon name={tile.kind === "video" ? "camera" : "image"} color={c.soft} />
+                      </View>
+                    )}
+                    {note ? (
+                      <View style={{ position: "absolute", left: 6, bottom: 6, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: tile.state === "failed" ? c.danger : "rgba(0,0,0,0.62)" }}>
+                        <Num testID={`draft-media-status-${index}`} size={12} maxFontSizeMultiplier={1.2} style={{ color: tile.state === "failed" ? c.onDanger : "#FFFFFF" }}>
+                          {note}
+                        </Num>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                  {locked || tile.state === "uploading" ? null : (
+                    <Pressable
+                      testID={`draft-media-remove-${index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${name}`}
+                      onPress={() => setTiles((current) => current.filter((other) => other.key !== tile.key))}
+                      style={{ position: "absolute", top: -10, right: -10, width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" }}
+                    >
+                      <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: c.fg }}>
+                        <Icon name="cross" size={14} color={c.bg} />
+                      </View>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            })}
+            {locked || slots <= 0 ? null : (
+              <View style={{ height: SHOT.height, justifyContent: "space-between" }}>
+                <MediaButton testID="draft-add-media" icon="image" label="Add media" disabled={uploading} onPress={() => void add("library")} />
+                <MediaButton testID="draft-camera" icon="camera" label="Camera" disabled={uploading} onPress={openCamera} />
+              </View>
+            )}
+          </View>
+          {tiles.length > 0 ? (
+            <Num testID="draft-media-count" tone="meta">
+              {tiles.length}/{MAX_DRAFT_MEDIA}
+            </Num>
+          ) : null}
+          {hasVideo && (cover || !locked) ? (
+            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              {cover?.preview ? <Image source={{ uri: cover.preview }} style={[{ width: 44, height: 44 }, corner]} resizeMode="cover" /> : null}
+              {cover ? (
+                <Body tone="soft" size={14} style={{ flexShrink: 1 }}>
+                  Video cover (YouTube + Reel)
+                </Body>
+              ) : null}
+              {locked ? null : (
+                <Button testID="draft-cover" icon="image" label={coverBusy ? "Uploading…" : cover ? "Change cover" : "Add cover"} disabled={uploading} onPress={() => void pickCover()} />
+              )}
+              {cover && !locked ? <Button testID="draft-cover-remove" variant="ghost" label="Remove" accessibilityLabel="Remove cover" onPress={() => setCover(null)} /> : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
       {accounts === undefined ? null : accounts.length === 0 ? (
         <View style={{ alignItems: "flex-start" }}>
-          <Button testID="draft-connect" variant="outline" label="Connect an account" onPress={() => router.push("/add-account")} />
+          <Button testID="draft-connect" label="Connect an account" onPress={() => router.push("/add-account")} />
         </View>
       ) : choosable.length > 0 ? (
-        <View style={{ gap: 8 }}>
-          <Label tone="dim">Accounts</Label>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {choosable.map((account) => {
-              const active = accountIds.includes(account._id);
-              return (
-                <Pressable
-                  key={account._id}
-                  testID={`draft-account-${account._id}`}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: active, disabled: locked }}
-                  accessibilityLabel={account.handle}
-                  disabled={locked}
-                  onPress={() => toggle(account._id)}
-                  hitSlop={{ top: 6, bottom: 6 }}
-                  style={{
-                    height: 32,
-                    paddingHorizontal: 10,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    borderWidth: 2,
-                    borderColor: active ? color.coral : color.line,
-                    backgroundColor: active ? color.coral : "transparent",
-                  }}
-                >
-                  <PlatformLogo platform={account.platform} size={14} tint={active ? color.bg : color.fg} />
-                  <Label size={11} tone={active ? "bg" : "fg"} numberOfLines={1}>
-                    {account.handle}
-                  </Label>
-                </Pressable>
-              );
-            })}
-          </View>
+        <View accessibilityLabel="Accounts" style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, marginHorizontal: -4 }}>
+          {choosable.map((account) => {
+            const active = accountIds.includes(account._id);
+            return (
+              <Pressable
+                key={account._id}
+                testID={`draft-account-${account._id}`}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: active, disabled: locked }}
+                accessibilityLabel={`${PLATFORM_LABEL[account.platform]}, ${account.handle}`}
+                disabled={locked}
+                onPress={() => toggle(account._id)}
+                style={[{ minHeight: TOUCH, maxWidth: "100%", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: active ? c.accent : "transparent" }, corner]}
+              >
+                <PlatformLogo platform={account.platform} size={16} tint={active ? c.fg : c.soft} />
+                <Body numberOfLines={1} tone={active ? "fg" : "soft"} style={{ flexShrink: 1, fontFamily: font.medium }}>
+                  {account.handle}
+                </Body>
+              </Pressable>
+            );
+          })}
         </View>
       ) : null}
 
       {hasYouTube ? (
-        <View style={{ gap: 10, borderWidth: 1, borderColor: color.line, padding: 12 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Label tone="dim">YouTube title & visibility</Label>
-            <Label size={10} tone={[...title.trim()].length > YOUTUBE_TITLE_LIMIT ? "coral" : "faint"}>
-              {[...title.trim()].length}/{YOUTUBE_TITLE_LIMIT}
-            </Label>
-          </View>
-          <TextInput
+        <View style={{ gap: 6 }}>
+          <Field
+            testID="draft-youtube-title"
+            accessibilityLabel="Video title"
             value={title}
             onChangeText={setTitle}
             editable={!locked}
             maxLength={YOUTUBE_TITLE_LIMIT * 2}
             placeholder="Video title (defaults to first line)"
-            placeholderTextColor={color.faint}
-            style={{
-              fontFamily: font.mono,
-              fontSize: 14,
-              color: color.fg,
-              paddingVertical: 6,
-              borderBottomWidth: 2,
-              borderBottomColor: color.line,
-            }}
           />
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            {YOUTUBE_VISIBILITIES.map((vis) => {
-              const active = youtubeVisibility === vis;
-              return (
-                <Pressable
-                  key={vis}
-                  disabled={locked}
-                  onPress={() => setYoutubeVisibility(vis)}
-                  style={{
-                    height: 30,
-                    paddingHorizontal: 10,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderWidth: 2,
-                    borderColor: active ? color.fg : color.line,
-                    backgroundColor: active ? color.fg : "transparent",
-                  }}
-                >
-                  <Label size={10} tone={active ? "bg" : "fg"}>
-                    {vis}
-                  </Label>
-                </Pressable>
-              );
-            })}
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <View style={{ flex: 1 }} pointerEvents={locked ? "none" : "auto"}>
+              <Chips
+                label="YouTube visibility"
+                testIDPrefix="draft-visibility"
+                options={YOUTUBE_VISIBILITIES.map((value) => ({ value, label: VISIBILITY_LABEL[value] }))}
+                value={youtubeVisibility}
+                onChange={setYoutubeVisibility}
+              />
+            </View>
+            <Num tone={[...title.trim()].length > YOUTUBE_TITLE_LIMIT ? "danger" : "meta"}>
+              {[...title.trim()].length}/{YOUTUBE_TITLE_LIMIT}
+            </Num>
           </View>
         </View>
       ) : null}
 
-      <View style={{ gap: 8 }}>
+      <View style={{ gap: 4 }}>
         {selectedPlatforms.length > 0 ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-            {(["core", ...selectedPlatforms] as CopyTab[]).map((tab) => {
-              const active = copyTab === tab;
-              const customized = tab !== "core" && Boolean(cleanOverrides[tab]);
-              return (
-                <Pressable
-                  key={tab}
-                  onPress={() => setCopyTab(tab)}
-                  style={{
-                    height: 28,
-                    paddingHorizontal: 10,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 5,
-                    borderWidth: 2,
-                    borderColor: active ? color.fg : color.line,
-                    backgroundColor: active ? color.fg : "transparent",
-                  }}
-                >
-                  <Label size={10} tone={active ? "bg" : "fg"}>
-                    {tab === "core" ? "Core" : PLATFORM_LABEL[tab]}
-                  </Label>
-                  {customized ? (
-                    <View style={{ width: 6, height: 6, backgroundColor: active ? color.bg : color.coral }} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>
+            <View style={{ flexGrow: 1, flexShrink: 1 }}>
+              <Chips
+                label="Text for"
+                testIDPrefix="draft-copy"
+                options={(["core", ...selectedPlatforms] as CopyTab[]).map((tab) => ({
+                  value: tab,
+                  label: tab === "core" ? "Core" : cleanOverrides[tab] ? `${PLATFORM_LABEL[tab]}, tailored` : PLATFORM_LABEL[tab],
+                  ...(tab === "core" ? {} : { icon: (tint: string) => <PlatformLogo platform={tab} size={17} tint={tint} /> }),
+                }))}
+                value={copyTab}
+                onChange={setCopyTab}
+              />
+            </View>
             {copyTab !== "core" && cleanOverrides[copyTab] && !locked ? (
               <Button
-                size="sm"
+                testID="draft-use-core"
                 variant="ghost"
                 label="Use core"
                 onPress={() =>
@@ -729,37 +756,26 @@ export default function DraftEditor() {
             value={activeText}
             onChangeText={updateActiveText}
             editable={!locked}
-            autoFocus={!locked && copyTab === "core"}
+            autoFocus={draftId === null}
             multiline
             maxLength={MAX_DRAFT_TEXT}
-            placeholder={
-              copyTab === "core"
-                ? "Write your post"
-                : `Override for ${PLATFORM_LABEL[copyTab]} (blank uses core post)`
-            }
-            placeholderTextColor={color.faint}
+            placeholder={copyTab === "core" ? "Write your post" : `Override for ${PLATFORM_LABEL[copyTab]} (blank uses core post)`}
+            placeholderTextColor={c.meta}
+            selectionColor={c.coral}
+            cursorColor={c.fg}
             textAlignVertical="top"
-            style={{
-              fontFamily: font.mono,
-              fontSize: 16,
-              lineHeight: 24,
-              color: color.fg,
-              minHeight: 144,
-              paddingVertical: 6,
-              borderBottomWidth: 3,
-              borderBottomColor: length > 0 ? color.coral : color.line,
-            }}
+            style={{ fontFamily: font.regular, fontSize: 18, lineHeight: 26, color: c.fg, minHeight: 120, paddingVertical: 6, paddingHorizontal: 0 }}
           />
         ) : null}
         {limit !== null ? (
-          <Label testID="draft-count" size={11} tone={length > limit ? "coral" : "dim"} style={{ alignSelf: "flex-end" }}>
+          <Num testID="draft-count" tone={length > limit ? "danger" : "meta"} style={{ alignSelf: "flex-end" }}>
             {length}/{limit}
-          </Label>
+          </Num>
         ) : null}
         {issueLines.length > 0 ? (
           <View testID="draft-issues" style={{ gap: 4 }}>
             {issueLines.map((line) => (
-              <Body key={line} tone="coral">
+              <Body key={line} size={14} tone="danger">
                 {line}
               </Body>
             ))}
@@ -767,207 +783,103 @@ export default function DraftEditor() {
         ) : null}
       </View>
 
-      {tiles.length > 0 || !locked ? (
-        <View style={{ gap: 12 }}>
-          {tiles.length > 0 ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-              {tiles.map((tile, index) => {
-                const name = `${tile.kind === "video" ? "Video" : "Image"} ${index + 1}`;
-                const editable = !locked && tile.kind === "image" && tile.state === "ready";
-                const retry = tile.state === "failed" && tile.picked ? tile.picked : null;
-                const tileStatus =
-                  tile.state === "failed" ? "Retry" : tile.state === "uploading" ? (tile.progress > 0 ? `${Math.round(tile.progress * 100)}%` : "Uploading") : null;
-                return (
-                  <View
-                    key={tile.key}
-                    style={{ width: THUMB, height: THUMB, borderWidth: 2, borderColor: tile.state === "failed" ? color.coral : color.line }}
-                  >
-                    <Pressable
-                      testID={retry ? `draft-media-retry-${index}` : `draft-media-edit-${index}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={retry ? `${name} failed. Try again` : editable ? `Edit ${name}` : tileStatus ? `${name}, ${tileStatus}` : name}
-                      disabled={!retry && !editable}
-                      onPress={() => (retry ? void start(tile.key, retry) : void openEditor(tile))}
-                      style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-                    >
-                      {tile.kind === "image" && tile.preview ? (
-                        <Image
-                          testID={`draft-media-${index}`}
-                          source={{ uri: tile.preview }}
-                          style={{ position: "absolute", width: THUMB - 4, height: THUMB - 4, opacity: tile.state === "ready" ? 1 : 0.4 }}
-                          resizeMode="cover"
-                        />
-                      ) : (
-                        <View testID={`draft-media-${index}`} style={{ alignItems: "center", gap: 2, opacity: tile.state === "ready" ? 1 : 0.6 }}>
-                          <Label tone="fg">{tile.kind === "video" ? "Video" : "Image"}</Label>
-                          {tile.duration ? <Label>{formatDuration(tile.duration)}</Label> : null}
-                        </View>
-                      )}
-                      {tileStatus || editable ? (
-                        <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingVertical: 2, alignItems: "center", backgroundColor: color.bg }}>
-                          <Label testID={`draft-media-status-${index}`} tone={tile.state === "failed" ? "coral" : "fg"}>
-                            {tileStatus ?? "Edit"}
-                          </Label>
-                        </View>
-                      ) : null}
-                    </Pressable>
-                    {locked || tile.state === "uploading" ? null : (
-                      <Pressable
-                        testID={`draft-media-remove-${index}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove ${name}`}
-                        onPress={() => setTiles((current) => current.filter((other) => other.key !== tile.key))}
-                        hitSlop={8}
-                        style={{
-                          position: "absolute",
-                          top: -8,
-                          right: -8,
-                          width: 22,
-                          height: 22,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: color.bg,
-                          borderWidth: 2,
-                          borderColor: color.fg,
-                        }}
-                      >
-                        <View style={{ transform: [{ rotate: "45deg" }] }}>
-                          <PlusGlyph size={10} thickness={2} tint={color.fg} />
-                        </View>
-                      </Pressable>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
-          ) : null}
-          {locked ? null : slots > 0 ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-              <Button testID="draft-add-media" size="sm" variant="outline" label="Add media" disabled={uploading} onPress={() => void add("library")} />
-              <Button testID="draft-camera" size="sm" variant="outline" label="Camera" disabled={uploading} onPress={openCamera} />
-              {hasVideo ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  label={coverBusy ? "Uploading…" : cover ? "Change cover" : "Add cover"}
-                  disabled={uploading}
-                  onPress={() => void pickCover()}
-                />
-              ) : null}
-              <Label testID="draft-media-count">
-                {tiles.length}/{MAX_DRAFT_MEDIA}
-              </Label>
-            </View>
-          ) : (
-            <Label testID="draft-media-count">
-              {tiles.length}/{MAX_DRAFT_MEDIA} attached
-            </Label>
-          )}
-          {hasVideo && cover ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              {cover.preview ? (
-                <Image source={{ uri: cover.preview }} style={{ width: 56, height: 56, borderWidth: 2, borderColor: color.line }} resizeMode="cover" />
-              ) : null}
-              <Label tone="dim">Video cover (YouTube + Reel)</Label>
-              {!locked ? <Button size="sm" variant="ghost" label="Remove" onPress={() => setCover(null)} /> : null}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-
-      {selected.length > 0 ? (
-        <View style={{ gap: 10 }}>
-          <Pressable onPress={() => setShowPreview((prev) => !prev)}>
-            <Label tone="dim">{showPreview ? "Hide previews" : `Preview across ${selected.length} account${selected.length === 1 ? "" : "s"}`}</Label>
-          </Pressable>
-          {showPreview
-            ? selected.map((account) => {
-                const resolved = textForPlatform(text, account.platform, cleanOverrides).trim();
-                const yt = account.platform === "youtube" ? youtubeTitle(resolved, media[0]?.filename, title) : null;
-                return (
-                  <View key={account._id} style={{ borderWidth: 1, borderColor: color.line, padding: 12, gap: 6 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <PlatformLogo platform={account.platform} size={12} opacity={0.85} />
-                      <Label size={10} tone="fg">
-                        {PLATFORM_LABEL[account.platform]} · {account.handle}
-                      </Label>
-                      {account.platform === "youtube" ? (
-                        <Label size={10} tone="faint">
-                          · {youtubeVisibility}
-                        </Label>
-                      ) : null}
-                    </View>
-                    {yt ? <Body style={{ fontFamily: font.monoBold }}>{yt}</Body> : null}
-                    <Body tone={resolved ? "fg" : "faint"} style={{ fontSize: 13, lineHeight: 19 }}>
-                      {resolved || "(No text)"}
-                    </Body>
-                  </View>
-                );
-              })
-            : null}
-        </View>
-      ) : null}
-
       {results.length > 0 ? (
-        <View style={{ gap: 12 }}>
-          {results.map((target) => (
-            <View key={target.accountId} testID={`draft-result-${target.accountId}`} style={{ gap: 6 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <PlatformLogo platform={target.platform} size={12} opacity={0.7} />
-                <Label size={11} tone="fg" numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {target.handle}
-                </Label>
-                <View style={{ flex: 1 }} />
-                {target.state === "published" && target.platform === "youtube" && target.platformPostId && youtubeVisibility !== "public" ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    label="Make public"
-                    disabled={busy}
-                    onPress={() => void makeYouTubePublic(target.accountId, target.platformPostId!)}
-                  />
+        <View>
+          {results.map((target, index) => (
+            <View key={target.accountId} testID={`draft-result-${target.accountId}`} style={{ minHeight: 52, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: c.border }}>
+              <PlatformLogo platform={target.platform} size={16} />
+              <View style={{ flex: 1 }}>
+                <Body numberOfLines={1}>{target.handle}</Body>
+                {target.state === "failed" ? (
+                  <Body size={14} tone="danger">
+                    {target.error ?? "Couldn't publish."}
+                  </Body>
                 ) : null}
-                {target.state === "published" && target.permalink ? (
-                  <Pressable
-                    testID={`draft-link-${target.accountId}`}
-                    accessibilityRole="link"
-                    accessibilityLabel={`View the post on ${target.handle}`}
-                    hitSlop={10}
-                    onPress={() => void Linking.openURL(target.permalink!)}
-                  >
-                    <Label size={11} tone="coral">
-                      View post
-                    </Label>
-                  </Pressable>
-                ) : target.state === "failed" && draftId ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    label="Retry"
-                    disabled={busy}
-                    onPress={() => void send(draftId, [target.accountId])}
-                  />
-                ) : (
-                  <Label size={11}>{target.state === "published" ? "Published" : "Publishing"}</Label>
-                )}
               </View>
-              {target.state === "failed" ? <Body tone="coral">{target.error ?? "Couldn't publish."}</Body> : null}
+              {target.state === "published" && target.platform === "youtube" && target.platformPostId && youtubeVisibility !== "public" ? (
+                <Button label="Make public" disabled={busy} onPress={() => void makeYouTubePublic(target.accountId, target.platformPostId!)} />
+              ) : null}
+              {target.state === "published" && target.permalink ? (
+                <Button testID={`draft-link-${target.accountId}`} variant="ghost" icon="open" label="View post" accessibilityLabel={`View the post on ${target.handle}`} onPress={() => void Linking.openURL(target.permalink!)} />
+              ) : target.state === "failed" && draftId ? (
+                <Button label="Retry" disabled={busy} onPress={() => void send(draftId, [target.accountId])} />
+              ) : (
+                <Word tone={target.state === "published" ? "good" : "working"}>{target.state === "published" ? "Published" : "Publishing"}</Word>
+              )}
             </View>
           ))}
         </View>
       ) : null}
 
       {error ? (
-        <Body testID="draft-error" tone="coral">
+        <Body testID="draft-error" tone="danger" accessibilityLiveRegion="polite">
           {error}
         </Body>
       ) : null}
 
-      {draftId !== null && !sending ? (
-        <View style={{ alignItems: "flex-start" }}>
-          <Button testID="delete-draft" variant="outline" label="Delete" disabled={busy} onPress={confirmDelete} />
+      {selected.length > 0 && !wide ? (
+        <View style={{ gap: 16, alignItems: "stretch" }}>
+          <Button
+            testID="draft-preview"
+            variant="ghost"
+            label={showPreview ? "Hide previews" : `Preview across ${selected.length} account${selected.length === 1 ? "" : "s"}`}
+            style={{ alignSelf: "flex-start", marginLeft: -10 }}
+            onPress={() => setShowPreview((prev) => !prev)}
+          />
+          {showPreview ? <View style={{ gap: 28 }}>{previews}</View> : null}
         </View>
       ) : null}
+    </KeyboardAwareScrollView>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Bar back="cross" backTestID="close-draft" onBack={() => router.back()}>
+        {done ? null : <Button testID="save-draft" variant="ghost" label="Save" disabled={!canSave} onPress={() => void saveAndClose()} />}
+        {draftId !== null && !sending ? <Button testID="delete-draft" variant="ghost" label="Delete" disabled={busy} onPress={confirmDelete} /> : null}
+      </Bar>
+      <View style={{ flex: 1, flexDirection: "row" }}>
+        {form}
+        {wide && previews.length > 0 ? (
+          <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, borderLeftWidth: 1, borderLeftColor: c.border }} contentContainerStyle={{ padding: PAD, gap: 28, paddingBottom: 32 }}>
+            {previews}
+          </ScrollView>
+        ) : null}
+      </View>
+      {done ? null : (
+        // Schedule and Publish ride on top of the keyboard, so they are always one tap away.
+        <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+          <View onLayout={(event) => setFooter(event.nativeEvent.layout.height)} style={{ gap: 8, paddingHorizontal: PAD, paddingTop: 10, paddingBottom: 12 + insets.bottom, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg }}>
+            {showSchedule && !locked ? (
+              <View accessibilityLabel="Publish automatically" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {(
+                  [
+                    ["In 1 hour", () => Date.now() + 3_600_000],
+                    ["In 3 hours", () => Date.now() + 3 * 3_600_000],
+                    ["Tomorrow 09:00", () => tomorrowAt(9)],
+                    ["Tomorrow 18:00", () => tomorrowAt(18)],
+                  ] as const
+                ).map(([label, at], index) => (
+                  <Button key={label} testID={`schedule-${index}`} label={label} disabled={busy} style={{ flexGrow: 1, flexBasis: wide ? 120 : "45%" }} onPress={() => void scheduleAt(at())} />
+                ))}
+              </View>
+            ) : null}
+            {scheduled ? (
+              <View testID="draft-scheduled" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 }}>
+                  <Strong>Scheduled</Strong>
+                  <Num size={14}>{formatWhen(scheduled)}</Num>
+                </View>
+                <Button testID="cancel-schedule" variant="ghost" label="Cancel" accessibilityLabel="Cancel the schedule" disabled={busy} onPress={() => void clearSchedule()} />
+              </View>
+            ) : null}
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <Button testID="schedule-draft" icon="clock" label="Schedule" disabled={!canPublish} style={wide ? { minWidth: 150 } : { flex: 1 }} onPress={() => setShowSchedule((prev) => !prev)} />
+              <Button testID="publish-draft" variant="primary" label={failed ? "Try again" : "Publish"} disabled={!canPublish} style={wide ? { minWidth: 150 } : { flex: 1 }} onPress={() => void confirmPublish()} />
+            </View>
+          </View>
+        </KeyboardStickyView>
+      )}
       {editing && edited ? (
         <MediaEditor
           key={editing.key}
@@ -978,7 +890,27 @@ export default function DraftEditor() {
           onDone={(edit) => applyEdit(editing.key, edit)}
         />
       ) : null}
-      </KeyboardAwareScrollView>
     </View>
+  );
+}
+
+/** Two of these stand on top of each other at the end of the row of pictures. */
+function MediaButton({ icon, label, disabled, onPress, testID }: { icon: "image" | "camera"; label: string; disabled: boolean; onPress: () => void; testID: string }) {
+  const c = useColors();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onPress();
+      }}
+      style={({ pressed }) => [{ width: 48, height: 48, alignItems: "center", justifyContent: "center", backgroundColor: c.secondary, opacity: disabled ? 0.5 : pressed ? 0.7 : 1 }, corner]}
+    >
+      <Icon name={icon} color={c.soft} />
+    </Pressable>
   );
 }

@@ -32,7 +32,7 @@ export function platformLogoSvg(platform: Platform, size: number, fill: string):
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24"><path fill="${fill}" d="${PLATFORM_LOGO[platform]}"/></svg>`;
 }
 
-/** One colour per platform, toned so each reads on black next to the others. */
+/** One colour per platform, toned so each reads on a dark background next to the others. */
 export const PLATFORM_COLOR: Record<Platform, `#${string}`> = {
   youtube: "#FF4D4D",
   instagram: "#E1449B",
@@ -42,10 +42,15 @@ export const PLATFORM_COLOR: Record<Platform, `#${string}`> = {
   facebook: "#6E7BFF",
 };
 
-/** The colour a chart uses: the platform's own when it shows one platform, coral for all of them. */
-export function accentFor(platform: Platform | "all", fallback: `#${string}`): `#${string}` {
-  return platform === "all" ? fallback : PLATFORM_COLOR[platform];
-}
+/** The same six, dark enough to read on white. */
+export const PLATFORM_COLOR_ON_LIGHT: Record<Platform, `#${string}`> = {
+  youtube: "#C8372D",
+  instagram: "#B8337A",
+  tiktok: "#0B7F7A",
+  x: "#1D1C1A",
+  linkedin: "#2B6AAD",
+  facebook: "#5058C4",
+};
 
 export function isPlatform(value: unknown): value is Platform {
   return typeof value === "string" && (PLATFORMS as readonly string[]).includes(value);
