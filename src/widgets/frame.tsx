@@ -31,7 +31,7 @@ export function Frame({
     <View testID={testID} style={[{ width, height, paddingHorizontal: TILE_PAD, paddingTop: 12, gap: 4, backgroundColor: c.muted, overflow: "hidden" }, corner]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {platform ? <PlatformLogo platform={platform} size={13} tint={c.soft} /> : null}
-        <Small tone="soft" numberOfLines={1} maxFontSizeMultiplier={BOXED_TEXT} style={{ flexShrink: 1, fontFamily: font.medium }}>
+        <Small tone="soft" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={BOXED_TEXT} style={{ flexShrink: 1, fontFamily: font.medium }}>
           {title}
         </Small>
       </View>

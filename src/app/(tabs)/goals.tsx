@@ -4,7 +4,7 @@ import { useState } from "react";
 import { FlatList, View } from "react-native";
 import { api } from "../../../convex/_generated/api";
 import type { GoalView } from "../../../convex/goals";
-import { useToday, useWide } from "@/lib/hooks";
+import { useGround, useToday, useWide } from "@/lib/hooks";
 import { Bar } from "@/ui/bar";
 import { AddButton, Button } from "@/ui/button";
 import { Celebration } from "@/ui/celebration";
@@ -17,6 +17,7 @@ export default function Goals() {
   const c = useColors();
   const today = useToday();
   const wide = useWide();
+  const ground = useGround();
   const data = useQuery(api.goals.list, { today });
   const markCelebrated = useMutation(api.goals.markCelebrated);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -45,7 +46,7 @@ export default function Goals() {
         showsVerticalScrollIndicator={false}
         columnWrapperStyle={{ gap: 16 }}
         keyExtractor={(goal) => goal._id}
-        contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: 4, paddingBottom: goals.length > 0 ? 96 : 0, gap: 28, flexGrow: 1 }}
+        contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: 4, paddingBottom: goals.length > 0 ? 96 + ground : 0, gap: 28, flexGrow: 1 }}
         renderItem={({ item }) => (
           // Every goal keeps its column's width, also in a row that isn't full.
           <View style={{ flexBasis: 0, flexGrow: 1, maxWidth: `${100 / columns}%`, minWidth: 0 }}>

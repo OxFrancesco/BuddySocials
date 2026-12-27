@@ -8,7 +8,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { KIND_LABEL, MAX_PRODUCTS, settleOverview, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
 import { api } from "../../convex/_generated/api";
-import { useNow } from "@/lib/hooks";
+import { useGround, useNow } from "@/lib/hooks";
 import { PAD, useColors } from "@/theme";
 import { Button } from "./button";
 import { Chips } from "./chips";
@@ -217,6 +217,7 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
 /** What the marketing agent found and made. A finished post opens as a draft, where it is approved, scheduled or deleted. */
 export function Ideas({ visible }: { visible: boolean }) {
   const now = useNow();
+  const ground = useGround();
   const loaded = useQuery(api.agent.overview, visible ? {} : "skip");
   const data = loaded ? settleOverview(loaded, now) : null;
   const [chosen, setChosen] = useState<string | null>(null);
@@ -224,7 +225,7 @@ export function Ideas({ visible }: { visible: boolean }) {
   const product = data.products.find((item) => item._id === chosen) ?? data.products[0] ?? null;
   const adding = product === null || chosen === "new";
   return (
-    <KeyboardAwareScrollView testID="ideas" bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: 48, gap: 16, width: "100%", maxWidth: 600 }}>
+    <KeyboardAwareScrollView testID="ideas" bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: 48 + ground, gap: 16, width: "100%", maxWidth: 600 }}>
       {data.products.length > 0 ? (
         <Chips
           scroll

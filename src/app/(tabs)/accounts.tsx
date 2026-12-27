@@ -9,7 +9,7 @@ import { api } from "../../../convex/_generated/api";
 import { compact, relativeTime } from "@shared/format";
 import { PLATFORMS, PLATFORM_LABEL } from "@shared/platforms";
 import { noticeFor, setNotice, useConnect, useNotice } from "@/lib/connect";
-import { useNow } from "@/lib/hooks";
+import { useGround, useNow } from "@/lib/hooks";
 import { isAccountSyncing, syncErrorText } from "@/lib/sync";
 import { Bar } from "@/ui/bar";
 import { AddButton, Button } from "@/ui/button";
@@ -35,6 +35,7 @@ function statusOf(account: Account, now: number): { text: string; tone: Tone } |
 
 export default function Accounts() {
   const c = useColors();
+  const ground = useGround();
   const now = useNow();
   const params = useLocalSearchParams<{ connected?: string; handle?: string; existing?: string; error?: string }>();
   const accounts = useQuery(api.accounts.list, {});
@@ -77,7 +78,7 @@ export default function Accounts() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Bar title="Accounts" />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: 96, gap: 4, flexGrow: 1 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: 96 + ground, gap: 4, flexGrow: 1 }}>
         {notice ? (
           <View accessibilityLiveRegion="polite" style={[{ padding: 12, marginBottom: 8, backgroundColor: c.muted }, corner]}>
             <Body tone={notice.error ? "danger" : "fg"}>{notice.text}</Body>

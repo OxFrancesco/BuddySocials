@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { FlatList, View } from "react-native";
 import { api } from "../../../convex/_generated/api";
 import type { Platform } from "@shared/platforms";
-import { useNow, useWide } from "@/lib/hooks";
+import { useGround, useNow, useWide } from "@/lib/hooks";
 import { Bar } from "@/ui/bar";
 import { AddButton, Button } from "@/ui/button";
 import { Chips, PlatformFilter } from "@/ui/chips";
@@ -21,6 +21,7 @@ type Mode = "published" | "drafts" | "ideas";
 export default function Posts() {
   const c = useColors();
   const wide = useWide();
+  const ground = useGround();
   const now = useNow();
   const asked = useLocalSearchParams<{ view?: string; at?: string }>();
   const [view, setView] = useState<Mode>("published");
@@ -42,7 +43,7 @@ export default function Posts() {
   const openDraft = (id: string) => router.push({ pathname: "/draft/[id]", params: { id } });
   const noDrafts = view === "drafts" && drafts !== undefined && drafts.length === 0;
   const columns = wide ? { columnGap: 20 } : undefined;
-  const list = { paddingHorizontal: PAD, paddingBottom: 96, flexGrow: 1 } as const;
+  const list = { paddingHorizontal: PAD, paddingBottom: 96 + ground, flexGrow: 1 } as const;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>

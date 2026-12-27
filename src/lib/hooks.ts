@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { dayKey } from "@shared/format";
 import { WIDE } from "@/theme";
 
@@ -33,6 +34,15 @@ export function useNow(): number {
     return () => clearInterval(timer);
   }, []);
   return now;
+}
+
+/**
+ * What a tab's page has to leave free at its bottom. Closed, the tab bar already stands on the phone's own bar. Open, the
+ * tabs are on the side and the page runs under the taskbar.
+ */
+export function useGround(): number {
+  const insets = useSafeAreaInsets();
+  return useWide() ? insets.bottom : 0;
 }
 
 export function useWide(): boolean {

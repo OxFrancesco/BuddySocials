@@ -5,7 +5,7 @@ import { RefreshControl, View } from "react-native";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { api } from "../../../convex/_generated/api";
 import { relativeTime } from "@shared/format";
-import { useNow } from "@/lib/hooks";
+import { useGround, useNow } from "@/lib/hooks";
 import { isAccountSyncing, syncErrorText, useSyncing } from "@/lib/sync";
 import { Bar } from "@/ui/bar";
 import { AddButton, Button } from "@/ui/button";
@@ -46,6 +46,7 @@ function SyncStatus({ error }: { error: string | null }) {
 
 export default function Home() {
   const c = useColors();
+  const ground = useGround();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const [editing, setEditing] = useState(false);
   const layout = useLayout();
@@ -122,7 +123,7 @@ export default function Home() {
         <Animated.ScrollView
           ref={scrollRef}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: editing ? 96 : 16 }}
+          contentContainerStyle={{ paddingBottom: (editing ? 96 : 16) + ground }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

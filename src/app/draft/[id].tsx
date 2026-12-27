@@ -792,7 +792,7 @@ export default function DraftEditor() {
             <View key={target.accountId} testID={`draft-result-${target.accountId}`} style={{ minHeight: 52, paddingVertical: 6, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: c.border }}>
               <PlatformLogo platform={target.platform} size={16} />
               {/* With two buttons after it, the name keeps its line and they move under it. */}
-              <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130 }}>
+              <View style={{ flex: 1, minWidth: 130 }}>
                 <Body numberOfLines={1}>{target.handle}</Body>
                 {target.state === "failed" ? (
                   <Body size={14} tone="danger">
@@ -843,11 +843,13 @@ export default function DraftEditor() {
         {draftId !== null && !sending ? <Button testID="delete-draft" variant="ghost" label="Delete" disabled={busy} onPress={confirmDelete} /> : null}
       </Bar>
       <View style={{ flex: 1, flexDirection: "row" }}>
-        {form}
+        <View style={{ flex: 1 }}>{form}</View>
         {wide && previews.length > 0 ? (
-          <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1, borderLeftWidth: 1, borderLeftColor: c.border }} contentContainerStyle={{ padding: PAD, gap: 28, paddingBottom: 32 }}>
-            {previews}
-          </ScrollView>
+          <View style={{ flex: 1, borderLeftWidth: 1, borderLeftColor: c.border }}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: PAD, gap: 28, paddingBottom: 32 }}>
+              {previews}
+            </ScrollView>
+          </View>
         ) : null}
       </View>
       {done ? null : (

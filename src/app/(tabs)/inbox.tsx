@@ -6,7 +6,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { relativeTime } from "@shared/format";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
-import { useNow, useWide } from "@/lib/hooks";
+import { useGround, useNow, useWide } from "@/lib/hooks";
 import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
 import { Byline } from "@/ui/byline";
@@ -47,6 +47,7 @@ export default function Inbox() {
   const c = useColors();
   const now = useNow();
   const wide = useWide();
+  const ground = useGround();
   const [open, setOpen] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
   const [selectedId, setSelectedId] = useState<Id<"comments"> | null>(null);
@@ -82,7 +83,7 @@ export default function Inbox() {
         data={results}
         keyExtractor={(comment) => comment._id}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: results.length > 0 ? 24 : 0, flexGrow: 1 }}
+        contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: results.length > 0 ? 24 + ground : 0, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl

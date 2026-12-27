@@ -56,10 +56,10 @@ export function PostCounts({ post }: { post: Counts }) {
   });
   if (shown.length === 0) return null;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 10, rowGap: 2 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 8, rowGap: 2 }}>
       {shown.map(({ name, icon, value }) => (
-        <View key={name} accessible accessibilityLabel={`${compact(value)} ${name}`} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          {icon ? <Icon name={icon} size={14} color={c.meta} /> : null}
+        <View key={name} accessible accessibilityLabel={`${compact(value)} ${name}`} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+          {icon ? <Icon name={icon} size={13} color={c.meta} /> : null}
           <Num>{compact(value)}</Num>
           {icon ? null : <Small>{name}</Small>}
         </View>

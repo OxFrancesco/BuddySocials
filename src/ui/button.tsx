@@ -2,6 +2,7 @@ import * as Haptics from "expo-haptics";
 import { useState } from "react";
 import { Pressable, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { useReducedMotion } from "react-native-reanimated";
+import { useGround } from "@/lib/hooks";
 import { TOUCH, corner, font, motion, useColors } from "@/theme";
 import { Icon, type IconName } from "./icon";
 
@@ -77,6 +78,7 @@ export function Button({ label, onPress, variant = "grey", icon, iconOnly = fals
 /** The one floating add button a page can have. */
 export function AddButton({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) {
   const c = useColors();
+  const ground = useGround();
   const reduced = useReducedMotion();
   const [pressed, setPressed] = useState(false);
   return (
@@ -90,7 +92,7 @@ export function AddButton({ label, onPress, testID }: { label: string; onPress: 
       }}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
-      style={{ position: "absolute", right: 16, bottom: 16 }}
+      style={{ position: "absolute", right: 16, bottom: 16 + ground }}
     >
       <Animated.View
         style={[
