@@ -139,8 +139,12 @@ Ideas, in the Posts tab and in Claude's tools, stays hidden until these are set 
 | `AGENT_MODEL`, `AGENT_IMAGE_MODEL` | Other OpenRouter models. Optional |
 
 X and Facebook have no source of public posts, so their posts adapt ideas from the other four. Before
-turning it on in production: correct the TikTok form as described above, and add OpenRouter, Context.dev
-and Exa to the privacy policy.
+turning it on in production, correct the TikTok form as described above.
+
+The privacy policy describes what Ideas sends to each service. It promises that AI models get a person's own
+posts only from Instagram, Facebook, LinkedIn and X, without stats, and that providers don't train on them
+(`SHARED_WITH_WRITER` in `convex/agent.ts`, `PRIVATE` in `convex/lib/agentModel.ts`). Change the policy first
+if either changes, and look again before using a model from another company.
 
 ## Meta App Review
 

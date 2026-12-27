@@ -93,7 +93,7 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
 <header><div class="wrap"><a class="brand" href="./"><img src="icon.png" width="32" height="32" alt="">BuddySocials</a></div></header>
 <main class="wrap">
   <h1>Privacy <em>policy</em></h1>
-  <p class="updated">Last updated 22 December 2026</p>
+  <p class="updated">Last updated 27 December 2026</p>
 
   <p>BuddySocials is run by TTFunnel, Inc. ("we"), 2810 N Church St, STE 91613, Wilmington, DE 19802, USA. This policy covers the BuddySocials Android app, the desktop app, the MCP server and this website. Questions go to <a href="mailto:privacy@ttfunnel.ai">privacy@ttfunnel.ai</a>.</p>
 
@@ -122,6 +122,7 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <ul>
     <li>Drafts: text, per-platform text, title, YouTube visibility, the accounts they go to, a scheduled time, and the result of each publish.</li>
     <li>Images and videos you upload for drafts, including video covers. Uploads no draft uses are deleted after the number of days you choose in settings.</li>
+    <li>Ideas: the link of the website or app you add, what we read on its page, the public posts and trends we found for it, the posts you asked for with any note you wrote, and what the AI work cost each day.</li>
     <li>Goals, your home screen layout, and settings.</li>
     <li>Home screen widget keys. We store only a hash of each key.</li>
   </ul>
@@ -136,11 +137,22 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <h2>The MCP server</h2>
   <p>If you connect an AI assistant to the BuddySocials MCP server, you sign in to it through WorkOS AuthKit. That assistant can then read your accounts, posts, comments and drafts, and can save, schedule and publish drafts for you. It acts only for the signed-in user.</p>
 
+  <h2 id="ideas">Ideas</h2>
+  <p>Ideas suggests posts for a website or app you add, and drafts them when you ask. What it makes is saved as a draft. It uses these services:</p>
+  <ul>
+    <li><strong>Context.dev</strong> reads the page you add and looks up public posts on TikTok, Instagram and YouTube. It gets the page's link and the search topics.</li>
+    <li><strong>Exa</strong> looks up public posts on LinkedIn. It gets the search topics.</li>
+    <li><strong>OpenRouter</strong> passes our requests to AI models, currently Google's Gemini models. They get the text of the page you added, a picture from it, the public posts we found, any note you wrote, and the text of up to six of your own recent posts from Instagram, Facebook, LinkedIn and X, so drafts sound like you.</li>
+  </ul>
+  <p>Ideas doesn't add your name, email address, handles, stats or comments to these requests, and it sends nothing from your connected YouTube and TikTok accounts. We only allow AI providers that don't train on the requests. They don't keep them either, except that Google can hold a request its safety checks flag for up to 90 days, to investigate abuse.</p>
+  <p>For each public post it shows you, Ideas stores the link, the text, the author's name or handle, the date, and the view and like counts.</p>
+
   <h2>How we use it</h2>
   <ul>
     <li>To show your stats, posts and comments in the apps and widgets.</li>
     <li>To sync each account on a schedule, about every hour (once a day if you stop opening the app), and when you ask.</li>
     <li>To publish posts, send replies, upload videos and change YouTube video settings when you or an assistant you connected asks.</li>
+    <li>To find ideas and draft posts when you use Ideas.</li>
     <li>To diagnose errors. Server logs can contain account IDs and error messages from the platforms.</li>
   </ul>
 
@@ -150,6 +162,7 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
     <li><strong>Cloudflare</strong> stores and delivers the images and videos you upload.</li>
     <li><strong>Clerk</strong> runs sign-in for the apps.</li>
     <li><strong>WorkOS</strong> runs sign-in for the MCP server.</li>
+    <li><strong>Context.dev</strong>, <strong>Exa</strong>, <strong>OpenRouter</strong> and <strong>Google</strong> do the work behind <a href="#ideas">Ideas</a>.</li>
     <li>The platforms you connect (Google/YouTube, Meta for Instagram and Facebook, TikTok, X, LinkedIn) receive the requests we make for you, under their own privacy policies.</li>
   </ul>
   <p>We share data with nobody else, except when the law requires it.</p>
@@ -175,6 +188,7 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <ul>
     <li>Account data and tokens stay while the account is connected. Disconnecting an account deletes its token, posts, metrics and comments.</li>
     <li>Unused uploads go after the number of days you set.</li>
+    <li>Removing a website or app from Ideas deletes what we read, found and stored for it. Drafts it already made stay until you delete them.</li>
     <li>Deleting your BuddySocials account deletes everything listed above. Copies in database backups expire within 30 days.</li>
   </ul>
 

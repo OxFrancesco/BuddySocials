@@ -179,7 +179,7 @@ function checkLengths(texts: Partial<Record<Platform, string>>) {
   }
 }
 
-type Job = { post: Doc<"agentPosts">; product: Doc<"products">; trend: Doc<"trends"> | null; worked: { platform: Platform; text: string; views: number }[] };
+type Job = { post: Doc<"agentPosts">; product: Doc<"products">; trend: Doc<"trends"> | null; worked: { platform: Platform; text: string }[] };
 type Made = { title: string; text: string; platformText: Partial<Record<Platform, string>>; pictures: Uint8Array<ArrayBuffer>[] };
 
 const material = ({ post, product, trend, worked }: Job) =>

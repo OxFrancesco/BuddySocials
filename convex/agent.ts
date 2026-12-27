@@ -10,6 +10,7 @@ import { agentKindValidator, formatValidator, trendPostValidator } from "./valid
 import { accountsFor, DEFAULT_DAILY_USD, MAX_NOTE, MAX_PRODUCTS, productUrl, STALLED_MS, type AgentKind, type Format } from "../shared/agent";
 import { dayKey } from "../shared/format";
 import { postViews } from "../shared/metrics";
+import type { Platform } from "../shared/platforms";
 
 /**
  * The marketing agent's products, trends and posts. The slow work runs in agentWork. A finished post is
@@ -257,7 +258,10 @@ export const makeInternal = internalMutation({
 
 // ------------------------------------------------------------------ what the background work reads and writes
 
-/** The person's best recent posts, so new ones build on what already worked for them. */
+/** Whose posts may reach an AI model. Never YouTube or TikTok: the privacy policy promises that. */
+const SHARED_WITH_WRITER: ReadonlySet<Platform> = new Set<Platform>(["instagram", "facebook", "linkedin", "x"]);
+
+/** The person's best recent posts, without their stats, so new ones build on what already worked for them. */
 async function whatWorked(ctx: QueryCtx, owner: string) {
   const posts = await ctx.db
     .query("posts")
@@ -266,9 +270,10 @@ async function whatWorked(ctx: QueryCtx, owner: string) {
     .take(60);
   return posts
     .map((post) => ({ platform: post.platform, text: (post.text ?? post.title ?? "").slice(0, 300), views: postViews(post.counters) ?? 0 }))
-    .filter((post) => post.text && post.views > 0)
+    .filter((post) => post.text && post.views > 0 && SHARED_WITH_WRITER.has(post.platform))
     .sort((a, b) => b.views - a.views)
-    .slice(0, 6);
+    .slice(0, 6)
+    .map(({ platform, text }) => ({ platform, text }));
 }
 
 export const productForWork = internalQuery({

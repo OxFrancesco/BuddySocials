@@ -25,6 +25,8 @@ afterAll(() => void jest.useRealTimers());
 const realFetch = globalThis.fetch;
 const SECRET = "test-secret";
 let modelCalls = 0;
+/** Every request that reached an AI model. */
+let asked: any[] = [];
 let webCalls = 0;
 /** Runs while the writer is working, to change things under it. */
 let meanwhile: (() => Promise<unknown>) | null = null;
@@ -58,9 +60,11 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   if (url.includes("/chat/completions")) {
     modelCalls++;
     expect(JSON.stringify(body.response_format)).not.toContain('"additionalProperties":true');
+    asked.push(body);
     await meanwhile?.();
     return Response.json({ choices: [{ message: { content: JSON.stringify(ANSWERS[body.response_format.json_schema.name]) } }], usage: { cost: 0.01 } });
   }
+  if (url.includes("openrouter.ai/api/v1/images")) asked.push(body);
   if (url.includes("openrouter.ai/api/v1/images")) return Response.json({ data: [{ b64_json: PIXEL, media_type: "image/png" }], usage: { cost: 0.04 } });
   if (url.startsWith("https://files.test/upload/")) {
     const bytes = new Uint8Array(init?.body as ArrayBuffer);
@@ -71,6 +75,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
 }
 
 beforeEach(() => {
+  asked = [];
   modelCalls = 0;
   webCalls = 0;
   meanwhile = null;
@@ -140,6 +145,28 @@ test("written posts lose hashtags, and spending stops at the daily limit", async
   const lookups = webCalls;
   await t.action(internal.agentWork.findTrends, { productId });
   expect(webCalls).toBe(lookups);
+});
+
+test("AI models get a person's own posts from four networks, without stats, and may not keep them", async () => {
+  const { t, me, productId } = await setUp();
+  await t.run(async (ctx) => {
+    const accounts = await ctx.db.query("accounts").take(5);
+    for (const [index, platform] of (["linkedin", "x", "youtube", "tiktok"] as const).entries()) {
+      await ctx.db.insert("posts", {
+        owner: "me", accountId: accounts[0]!._id, platform, platformPostId: `p${index}`, kind: "text", text: `My own ${platform} words`,
+        publishedAt: Date.now() - index, counters: { views: 98765 + index }, native: {}, lastSyncedAt: Date.now(),
+      });
+    }
+  });
+  for (const kind of ["text", "images"] as const) {
+    asked = [];
+    const agentPostId = await me.mutation(api.agent.make, { productId, kind });
+    await t.action(internal.agentWork.make, { agentPostId });
+    const sent = JSON.stringify(asked);
+    expect(["linkedin", "x", "youtube", "tiktok"].filter((platform) => sent.includes(`My own ${platform} words`))).toEqual(["linkedin", "x"]);
+    expect(sent).not.toContain("9876");
+    expect(asked.map((body) => body.provider.data_collection)).toEqual(kind === "text" ? ["deny"] : ["deny", "deny", "deny"]);
+  }
 });
 
 test("nobody can use someone else's product, and only public pages are read", async () => {
