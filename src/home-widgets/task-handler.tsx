@@ -1,6 +1,6 @@
 import type { WidgetTaskHandlerProps } from "react-native-android-widget";
 import type { Colors } from "@/theme";
-import { loadPicture, loadSnapshot, type HomeSnapshot } from "./snapshot";
+import { loadWidgetData, type HomeSnapshot } from "./snapshot";
 import {
   GoalsWidget,
   InboxWidget,
@@ -45,8 +45,8 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
     case "WIDGET_ADDED":
     case "WIDGET_UPDATE":
     case "WIDGET_RESIZED": {
-      const snapshot = await loadSnapshot();
-      props.renderWidget(renderHomeWidget(widgetInfo.widgetName, widgetInfo, snapshot, await loadPicture(snapshot)));
+      const { snapshot, picture } = await loadWidgetData();
+      props.renderWidget(renderHomeWidget(widgetInfo.widgetName, widgetInfo, snapshot, picture));
       break;
     }
     default:

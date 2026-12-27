@@ -72,6 +72,12 @@ export function shortDay(day: string): string {
   });
 }
 
+/** "5 Dec", "5 to 8 Dec", "28 Nov to 1 Dec". */
+export function dayRange(from: string, to: string): string {
+  if (from === to) return shortDay(to);
+  return from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))} to ${shortDay(to)}` : `${shortDay(from)} to ${shortDay(to)}`;
+}
+
 /** A file size for people: "840 KB", "4.2 MB". */
 export function bytesLabel(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;

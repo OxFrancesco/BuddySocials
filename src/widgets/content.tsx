@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { Pressable, View } from "react-native";
+import { Pressable, View, useWindowDimensions } from "react-native";
 import { api } from "../../convex/_generated/api";
 import { compact, relativeTime } from "@shared/format";
 import { useHour, useNow, useToday } from "@/lib/hooks";
@@ -87,10 +87,13 @@ export function LatestPostBody({ config, rows }: WidgetBodyProps) {
 }
 
 export function InboxBody({ config, rows }: WidgetBodyProps) {
+  const { fontScale } = useWindowDimensions();
   const now = useNow();
   const summary = useSyncedQuery(api.comments.openSummary, platformArg(config.platform));
   if (summary === undefined) return <Loading />;
   if (summary.count === 0) return <Empty text="All caught up" />;
+  // The medium tile has room for the name and the words, unless the phone's text is set larger.
+  const named = rows > 1 || fontScale <= 1.1;
   return (
     <Pressable
       testID="inbox-widget"
@@ -104,12 +107,19 @@ export function InboxBody({ config, rows }: WidgetBodyProps) {
       <View style={{ flex: 1, gap: 10, justifyContent: rows === 1 ? "center" : "flex-end" }}>
         {summary.latest.slice(0, rows === 1 ? 2 : 3).map((comment) => (
           <View key={comment._id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Face name={comment.authorHandle ?? comment.authorName} size={rows === 1 ? 24 : 32} />
+            <Face name={comment.authorHandle ?? comment.authorName} size={named ? 32 : 24} />
             <View style={{ flex: 1 }}>
+              {named ? (
+                <Byline
+                  name={comment.authorHandle ? `@${comment.authorHandle.replace(/^@/, "")}` : comment.authorName}
+                  platform={comment.platform}
+                  accountId={rows > 1 ? comment.accountId : undefined}
+                  age={relativeTime(comment.publishedAt, now)}
+                />
+              ) : null}
               <Body size={14} numberOfLines={1} maxFontSizeMultiplier={BOXED_TEXT}>
                 {comment.text}
               </Body>
-              {rows === 1 ? null : <Byline platform={comment.platform} accountId={comment.accountId} age={relativeTime(comment.publishedAt, now)} />}
             </View>
           </View>
         ))}

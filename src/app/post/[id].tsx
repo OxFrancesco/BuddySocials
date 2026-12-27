@@ -13,8 +13,8 @@ import { useNow, useWide } from "@/lib/hooks";
 import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
 import { Byline } from "@/ui/byline";
-import { ArchChart } from "@/ui/chart";
-import { CommentRow, ReplyBar } from "@/ui/comments";
+import { ArchChart, type Span } from "@/ui/chart";
+import { CommentRow, ReplyBar, useReplies } from "@/ui/comments";
 import { PostPicture, arch } from "@/ui/picture";
 import { Body, Display, Num, Small, Strong } from "@/ui/text";
 import { PAD, useColors } from "@/theme";
@@ -41,14 +41,14 @@ function snapshotLabel(timestamp: number): string {
 
 /** A chart with its name, the value under the finger, and what its two ends mean. */
 function Growth({ name, values, running, read, from, to, testID }: { name: string; values: number[]; running?: boolean; read: (index: number) => string; from: string; to: string; testID?: string }) {
-  const [pick, setPick] = useState<number | null>(null);
+  const [pick, setPick] = useState<Span | null>(null);
   return (
     <View testID={testID} style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 12 }}>
         <Strong accessibilityRole="header" style={{ flex: 1 }}>
           {name}
         </Strong>
-        {pick !== null && pick < values.length ? <Num tone="soft">{read(pick)}</Num> : null}
+        {pick !== null && pick.to < values.length ? <Num tone="soft">{read(pick.to)}</Num> : null}
       </View>
       <View style={{ height: 132 }}>
         <ArchChart values={values} running={running} pick={pick} onPick={setPick} label={`${name}: ${read(values.length - 1)}`} />
@@ -73,6 +73,8 @@ export default function PostScreen() {
   const now = useNow();
   const post = useQuery(api.dashboard.post, { postId: id });
   const comments = useQuery(api.comments.forPost, { postId: id });
+  const accounts = useQuery(api.accounts.list, {});
+  const replies = useReplies();
   const [selectedId, setSelectedId] = useState<Id<"comments"> | null>(null);
 
   const growth = useMemo(() => post?.snapshots.flatMap((point) => (point.views === null ? [] : [{ at: point.at, views: point.views }])) ?? [], [post]);
@@ -92,6 +94,7 @@ export default function PostScreen() {
     .map((metric) => ({ ...metric, value: post.native[metric.name] }))
     .filter((metric): metric is typeof metric & { value: number } => typeof metric.value === "number" && metric.value > 0);
   const selected = comments?.find((comment) => comment._id === selectedId) ?? null;
+  const close = () => setSelectedId(null);
 
   const stats = (
     <View style={{ gap: 28 }}>
@@ -151,7 +154,7 @@ export default function PostScreen() {
       {comments && comments.length === 0 ? (
         (post.comments ?? 0) === 0 ? (
           <Body tone="soft">No comments yet</Body>
-        ) : post.platform === "tiktok" ? (
+        ) : post.platform === "tiktok" && !accounts?.some((account) => account._id === post.accountId && account.tiktokBusinessConnected) ? (
           <Body tone="soft">TikTok comments aren't available here yet.</Body>
         ) : null
       ) : null}
@@ -201,7 +204,7 @@ export default function PostScreen() {
           </>
         )}
       </ScrollView>
-      <ReplyBar comment={selected} onClose={() => setSelectedId(null)} />
+      <ReplyBar comment={selected} replies={replies} onDone={close} onSent={(sent) => setSelectedId((now) => (now === sent ? null : now))} onClose={close} />
     </View>
   );
 }

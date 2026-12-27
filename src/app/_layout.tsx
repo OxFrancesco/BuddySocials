@@ -12,7 +12,7 @@ import { useReducedMotion } from "react-native-reanimated";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { createConvexClerkAuth } from "@/lib/convex-clerk-auth";
 import { clerkPublishableKey, convexUrl } from "@/lib/config";
-import { HomeWidgetSync } from "@/home-widgets/sync";
+import { HomeWidgetSync, clearHomeWidgets } from "@/home-widgets/sync";
 import { AutoSync, SYNC_VISIBLE_MS } from "@/lib/sync";
 import { DialogHost } from "@/ui/dialog";
 import { LaunchScreen } from "@/ui/launch-screen";
@@ -68,6 +68,11 @@ function Navigator() {
   const signedIn = isSignedIn === true;
 
   if (launching && isLoaded && !signedIn) setLaunching(false);
+
+  // Whoever opens the app signed out, for any reason, leaves no numbers on the home screen.
+  useEffect(() => {
+    if (isLoaded && isSignedIn === false) void clearHomeWidgets();
+  }, [isLoaded, isSignedIn]);
 
   useEffect(() => {
     if (!launching || !signedIn) return;

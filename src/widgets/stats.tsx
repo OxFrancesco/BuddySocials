@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import { compact, grouped, percentChange, shortDay, signedPercent } from "@shared/format";
+import { compact, dayRange, grouped, percentChange, signedPercent } from "@shared/format";
 import { METRIC_LABEL, metricValue } from "@shared/metrics";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
 import type { WidgetConfig } from "@shared/widgets";
-import { ArchChart, NetChart } from "@/ui/chart";
+import { ArchChart, NetChart, type Span } from "@/ui/chart";
 import { PlatformLogo } from "@/ui/platform-logo";
 import { Num, Small } from "@/ui/text";
 import { BOXED_TEXT, useColors } from "@/theme";
@@ -32,8 +32,23 @@ function useAccent(config: WidgetConfig): string | undefined {
   return config.platform === "all" ? undefined : c.net[config.platform];
 }
 
-/** The total with its change, or the day under the finger. */
-function Reading({ total, change, picked, size, exact = false }: { total: number; change: number | undefined; picked: { value: number; day: string } | null; size: number; exact?: boolean }) {
+type Picked = { value: number; when: string };
+
+/** The total with its change, or the days under the finger. A small tile puts the days under the number, in the same height. */
+function Reading({ total, change, picked, size, exact = false, small = false }: { total: number; change: number | undefined; picked: Picked | null; size: number; exact?: boolean; small?: boolean }) {
+  const line = Math.round(size * 1.15);
+  if (picked && small) {
+    return (
+      <View style={{ height: line }}>
+        <Num size={Math.round(size * 0.62)} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1} style={{ lineHeight: Math.round(size * 0.7) }}>
+          {grouped(picked.value)}
+        </Num>
+        <Num size={11} tone="soft" numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1} style={{ lineHeight: 13 }}>
+          {picked.when}
+        </Num>
+      </View>
+    );
+  }
   return (
     <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 8 }}>
       <Num size={size} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={BOXED_TEXT} style={{ flexShrink: 1 }}>
@@ -41,7 +56,7 @@ function Reading({ total, change, picked, size, exact = false }: { total: number
       </Num>
       {picked ? (
         <Num tone="soft" maxFontSizeMultiplier={BOXED_TEXT}>
-          {shortDay(picked.day)}
+          {picked.when}
         </Num>
       ) : (
         <Change value={change} />
@@ -51,24 +66,25 @@ function Reading({ total, change, picked, size, exact = false }: { total: number
 }
 
 /** One metric with its days as columns: the Number and Trend tiles. */
-function MetricChart({ config, size, exact }: { config: WidgetConfig; size: number; exact?: boolean }) {
+function MetricChart({ config, size, exact, small }: { config: WidgetConfig; size: number; exact?: boolean; small?: boolean }) {
   const data = useMetric(config.metric, config.range, config.platform);
   const accent = useAccent(config);
-  const [pick, setPick] = useState<number | null>(null);
+  const [pick, setPick] = useState<Span | null>(null);
   if (data === undefined) return <Loading />;
   if (data === null || !data.hasData) return <Empty />;
-  const picked = pick !== null && data.days[pick] !== undefined ? { value: data.series[pick] ?? 0, day: data.days[pick] } : null;
+  const [first, last] = pick ? [data.days[pick.from], data.days[pick.to]] : [];
+  const picked = pick && first && last ? { value: data.series.slice(pick.from, pick.to + 1).reduce((a, b) => a + b, 0), when: dayRange(first, last) } : null;
   return (
     <View style={{ flex: 1, gap: 8 }}>
-      <Reading total={data.total} change={data.change} picked={picked} size={size} exact={exact} />
+      <Reading total={data.total} change={data.change} picked={picked} size={size} exact={exact} small={small} />
       <ArchChart values={data.series} color={accent} pick={pick} onPick={setPick} label={`${METRIC_LABEL[config.metric]} by day, ${grouped(data.total)} in ${config.range} days`} />
     </View>
   );
 }
 
-export function MetricBody({ config, width }: WidgetBodyProps) {
+export function MetricBody({ config, width, cols }: WidgetBodyProps) {
   // Four columns beside the rail leave the small tile about 137 wide.
-  return <MetricChart config={config} size={width < 150 ? 23 : 27} />;
+  return <MetricChart config={config} size={width < 150 ? 23 : 27} small={cols === 1} />;
 }
 
 export function TrendBody({ config, rows }: WidgetBodyProps) {
@@ -99,7 +115,12 @@ export function SplitBody({ config, height }: WidgetBodyProps) {
             <Small tone="meta"> · Previous </Small>
             <Num tone="meta" maxFontSizeMultiplier={BOXED_TEXT}>{grouped(open.previous)}</Num>
           </Small>
-        ) : null}
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ width: 8, height: 12, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: c.past }} />
+            <Small maxFontSizeMultiplier={BOXED_TEXT}>Previous</Small>
+          </View>
+        )}
       </View>
       <View style={{ flex: 1, flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
         {bars.map((bar) => (
@@ -116,7 +137,7 @@ export function SplitBody({ config, height }: WidgetBodyProps) {
             </Num>
             <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3, width: "100%", maxWidth: 64 }}>
               <View style={{ flex: 1, height: column(bar.total), borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: c.fg }} />
-              <View style={{ flex: 1, height: column(bar.previous), borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: c.rest }} />
+              <View style={{ flex: 1, height: column(bar.previous), borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: c.past }} />
             </View>
             <PlatformLogo platform={bar.platform} size={14} />
           </Pressable>
@@ -194,7 +215,7 @@ export function MixBody({ config, rows, cols }: WidgetBodyProps) {
     return Array.from({ length: count }, (_, index) => {
       const end = overview.days.length - (count - 1 - index) * bucket;
       const start = Math.max(0, end - bucket);
-      return { start, end, label: shortDay(overview.days[start]!), estimated: overview.days.slice(start, end).some((day) => estimatedDays?.includes(day)) };
+      return { start, end, label: dayRange(overview.days[start]!, overview.days[end - 1]!), estimated: overview.days.slice(start, end).some((day) => estimatedDays?.includes(day)) };
     });
   }, [chart, estimatedDays, overview]);
   const series = useMemo(

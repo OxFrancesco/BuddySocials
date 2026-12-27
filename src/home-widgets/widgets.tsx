@@ -1,4 +1,5 @@
 import { Children } from "react";
+import { PixelRatio } from "react-native";
 import { FlexWidget, SvgWidget, TextWidget } from "react-native-android-widget";
 import { compact, percentChange, relativeTime, signedPercent } from "@shared/format";
 import { PLATFORM_LABEL, platformLogoSvg, type Platform } from "@shared/platforms";
@@ -385,6 +386,9 @@ export function GoalsWidget({ snapshot, c, ...size }: Themed & { snapshot: HomeS
 
 /* ---------------------------------------------------------- Latest post */
 
+/** Shorter columns than this say nothing about how a post grew. */
+const GROWTH_MIN = 34;
+
 export function LatestPostWidget({ snapshot, picture, c, ...size }: Themed & { snapshot: HomeSnapshot; picture: string | null }) {
   const { narrow, short, tall } = layout(size);
   const post = snapshot.latestPost;
@@ -405,7 +409,14 @@ export function LatestPostWidget({ snapshot, picture, c, ...size }: Themed & { s
   const artHeight = size.height - (short ? 12 : 16);
   const artWidth = narrow ? 0 : Math.round(Math.min(artHeight * 0.64, size.width * 0.34));
   const chartWidth = size.width - artWidth - PAD * 2 - (narrow ? 0 : 14);
-  const showGrowth = tall && post.curve.length > 2;
+  // The growth stands under the numbers when enough height is left for it. The title gives up its second line first.
+  const scale = PixelRatio.getFontScale();
+  const roomWith = (lines: number) => size.height - (PAD - 2) - 21 - (lines * 21 + 16 + 41) * scale;
+  const most = short ? 1 : tall ? 4 : narrow ? 3 : 2;
+  const canGrow = !short && post.curve.length > 2;
+  const lines = canGrow && !tall && roomWith(most) < GROWTH_MIN && roomWith(1) >= GROWTH_MIN ? 1 : most;
+  const chartHeight = Math.round(Math.min(size.height * 0.28, roomWith(lines)));
+  const showGrowth = canGrow && chartHeight >= GROWTH_MIN;
   return (
     <FlexWidget
       clickAction="OPEN_URI"
@@ -415,7 +426,7 @@ export function LatestPostWidget({ snapshot, picture, c, ...size }: Themed & { s
       <FlexWidget style={{ flex: 1, height: "match_parent", flexDirection: "column", justifyContent: "space-between", paddingTop: PAD - 2, paddingBottom: showGrowth ? 0 : PAD - 4 }}>
         {Children.toArray([
           <FlexWidget key="words" style={{ flexDirection: "column", flexGap: 5, width: "match_parent" }}>
-            <Words c={c} tone="fg" strong size={short ? 15 : 17} lines={short ? 1 : tall ? 4 : narrow ? 3 : 2} text={post.title} />
+            <Words c={c} tone="fg" strong size={short ? 15 : 17} lines={lines} text={post.title} />
             <Row gap={6}>
               <Logo c={c} platform={post.platform} size={12} />
               <Figure c={c} tone="meta" size={12} text={relativeTime(post.publishedAt, Date.now())} />
@@ -423,10 +434,10 @@ export function LatestPostWidget({ snapshot, picture, c, ...size }: Themed & { s
           </FlexWidget>,
           <Row key="stats" gap={18}>
             {stats.slice(0, narrow ? 1 : chartWidth < 210 ? 2 : 3).map(([label, value]) => (
-              <Stat key={label} c={c} value={compact(value)} label={label} size={short ? 18 : 24} />
+              <Stat key={label} c={c} value={compact(value)} label={label} size={short ? 18 : showGrowth && !tall ? 20 : 24} />
             ))}
           </Row>,
-          showGrowth ? <Columns key="growth" c={c} values={post.curve} running width={chartWidth} height={Math.round(size.height * 0.28)} /> : null,
+          showGrowth ? <Columns key="growth" c={c} values={post.curve} running width={chartWidth} height={chartHeight} /> : null,
         ])}
       </FlexWidget>
       {artWidth > 0 ? <FlexWidget style={{ width: 14, height: 1 }} /> : null}

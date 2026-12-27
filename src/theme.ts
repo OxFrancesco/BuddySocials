@@ -23,6 +23,8 @@ export type Colors = {
   readonly meta: string;
   /** The empty part of a bar, and past columns in a chart. */
   readonly rest: string;
+  /** The period before, beside this one. At least 3:1 against a tile, because it is a value and not decoration. */
+  readonly past: string;
   readonly coral: string;
   readonly onCoral: string;
   readonly danger: string;
@@ -40,7 +42,7 @@ export type Colors = {
 export const paper: Colors = {
   dark: false,
   bg: "#FFFFFF", fg: "#1D1C1A", muted: "#F6F5F2", accent: "#F0EFEB", secondary: "#F3F2EF", popover: "#FFFFFF",
-  border: "#E4E1DB", input: "#DFDDD7", soft: "#5F5E59", meta: "#706E68", rest: "#D9D7D2",
+  border: "#E4E1DB", input: "#DFDDD7", soft: "#5F5E59", meta: "#706E68", rest: "#D9D7D2", past: "#8C8A84",
   coral: "#E8654F", onCoral: "#1D1C1A", danger: "#B4233C", onDanger: "#FFFFFF",
   good: "#15804A", warn: "#965F00", working: "#AD4E00", info: "#2B6AAD", scrim: "rgba(29,28,26,0.32)",
   net: PLATFORM_COLOR_ON_LIGHT,
@@ -49,7 +51,7 @@ export const paper: Colors = {
 export const graphite: Colors = {
   dark: true,
   bg: "#111214", fg: "#EEEFF1", muted: "#191A1E", accent: "#26272C", secondary: "#232429", popover: "#1A1B1E",
-  border: "#27282D", input: "#313238", soft: "#9A9CA3", meta: "#85878E", rest: "#3A3B41",
+  border: "#27282D", input: "#313238", soft: "#9A9CA3", meta: "#85878E", rest: "#3A3B41", past: "#6C6E76",
   coral: "#E8654F", onCoral: "#0F1012", danger: "#F0607E", onDanger: "#111214",
   good: "#5FC488", warn: "#E6B062", working: "#FF9B45", info: "#79A8F2", scrim: "rgba(0,0,0,0.6)",
   net: PLATFORM_COLOR,

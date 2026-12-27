@@ -4,10 +4,10 @@ import { View } from "react-native";
 import { api } from "../../convex/_generated/api";
 import type { Platform } from "@shared/platforms";
 import { compact } from "@shared/format";
-import { useColors } from "@/theme";
+import { BOXED_TEXT, useColors } from "@/theme";
 import { Icon, type IconName } from "./icon";
 import { PlatformLogo } from "./platform-logo";
-import { Num, Small } from "./text";
+import { Num, Small, Strong } from "./text";
 
 /** Handles keyed by account, only for platforms with more than one account. With one, the logo already says whose it is. */
 export function useAccountHandles(): ReadonlyMap<string, string> {
@@ -22,12 +22,17 @@ export function useAccountHandles(): ReadonlyMap<string, string> {
 }
 
 /** Platform logo, then the account when it's ambiguous, then how long ago. */
-export function Byline({ platform, accountId, age, updated }: { platform: Platform; accountId?: string; age?: string; updated?: string }) {
+export function Byline({ platform, accountId, name, age, updated }: { platform: Platform; accountId?: string; /** Who wrote it, before the logo. */ name?: string; age?: string; updated?: string }) {
   const c = useColors();
   const handles = useAccountHandles();
   const handle = accountId ? handles.get(accountId) : undefined;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 8 }}>
+      {name ? (
+        <Strong size={13} numberOfLines={1} maxFontSizeMultiplier={BOXED_TEXT} style={{ flexShrink: 1 }}>
+          {name}
+        </Strong>
+      ) : null}
       <PlatformLogo platform={platform} size={14} tint={c.soft} />
       {handle ? (
         <Small numberOfLines={1} style={{ flexShrink: 1 }}>

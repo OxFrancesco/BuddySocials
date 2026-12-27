@@ -1,9 +1,8 @@
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { router } from "expo-router";
 import { FlatList, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { api } from "../../../convex/_generated/api";
-import type { Id } from "../../../convex/_generated/dataModel";
 import { relativeTime } from "@shared/format";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
 import { useGround, useNow, useWide } from "@/lib/hooks";
@@ -11,7 +10,7 @@ import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
 import { Byline } from "@/ui/byline";
 import { Chips, PlatformFilter } from "@/ui/chips";
-import { CommentRow, ReplyBar, type CommentItem } from "@/ui/comments";
+import { CommentRow, ReplyBar, useReplies, type CommentItem } from "@/ui/comments";
 import { EmptyPage } from "@/ui/empty";
 import { PostPicture, arch } from "@/ui/picture";
 import { Display, Strong } from "@/ui/text";
@@ -21,12 +20,14 @@ type Filter = Platform | "all";
 type AccountRow = NonNullable<ReturnType<typeof useQuery<typeof api.accounts.list>>>[number];
 
 function limitationMessage(filter: Filter, accounts: readonly AccountRow[] | undefined): string | null {
-  if (filter === "tiktok") return "TikTok comments aren't available here yet.";
+  // TikTok only shares comments with an account that added them ("Add comments and insights" in Accounts).
+  const shares = (account: AccountRow) => account.platform !== "tiktok" || account.tiktokBusinessConnected;
+  if (filter === "tiktok" && !accounts?.some((account) => account.platform === "tiktok" && shares(account))) return "TikTok comments aren't available here yet.";
   if (!accounts) return null;
   const scoped = filter === "all" ? accounts : accounts.filter((account) => account.platform === filter);
   const direct = scoped.filter((account) => account.source === "direct");
   if (direct.length === 0) return null;
-  const blocked = direct.filter((account) => account.platform === "tiktok" || account.limited?.includes("comments"));
+  const blocked = direct.filter((account) => !shares(account) || account.limited?.includes("comments"));
   if (blocked.length === 0) return null;
   if (filter !== "all" && blocked.length === direct.length) {
     if (filter === "linkedin" && direct.every((account) => account.kind === "profile")) {
@@ -50,7 +51,9 @@ export default function Inbox() {
   const ground = useGround();
   const [open, setOpen] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
-  const [selectedId, setSelectedId] = useState<Id<"comments"> | null>(null);
+  /** The comment on screen. It stays until the person moves on, whatever a sync brings in. `picked`: tapped or written to. */
+  const [shown, setShown] = useState<{ comment: CommentItem; picked: boolean } | null>(null);
+  const replies = useReplies();
   const accounts = useQuery(api.accounts.list, {});
   const syncNow = useMutation(api.accounts.syncNow);
   const { results, status, loadMore } = usePaginatedQuery(
@@ -58,8 +61,29 @@ export default function Inbox() {
     { open, ...(filter === "all" ? {} : { platform: filter }) },
     { initialNumItems: 30 },
   );
-  // Open, the first comment is already beside the list, so there is always something to answer.
-  const selected = results.find((comment) => comment._id === selectedId) ?? (wide ? (results[0] ?? null) : null);
+  const loading = status === "LoadingFirstPage";
+  const shownId = shown?.comment._id;
+  const listed = results.find((comment) => comment._id === shownId);
+  // A comment can leave the list while someone writes to it, for example when it was answered on another device.
+  const siblings = useQuery(api.comments.forPost, shown && !listed && !loading ? { postId: shown.comment.postId } : "skip");
+  const current = shown ? (listed ?? siblings?.find((comment) => comment._id === shownId) ?? shown.comment) : null;
+  const writing = shownId !== undefined && replies.isWriting(shownId);
+  // That query returns a post's newest 100, so only a shorter answer proves the comment was deleted.
+  const deleted = siblings !== undefined && siblings.length < 100 && !siblings.some((comment) => comment._id === shownId);
+  useEffect(() => {
+    if (loading || listed || (shown && writing && !deleted)) return;
+    // Open, the first comment is already beside the list, so there is always something to answer.
+    setShown(wide && results[0] ? { comment: results[0], picked: false } : null);
+  }, [deleted, listed, loading, results, shown, wide, writing]);
+  // Closed, only a comment the person chose opens the reply bar.
+  const selected = wide || shown?.picked ? current : null;
+  const show = (platform: Filter) => {
+    setFilter(platform);
+    setShown(null);
+  };
+  /** Writing is choosing: folding the phone then keeps the comment and the words on screen. */
+  const keep = () => setShown((now) => (now && !now.picked ? { ...now, picked: true } : now));
+  const close = () => setShown(null);
   const syncing =
     accounts?.some((account) => account.status === "syncing" && account.syncStartedAt !== null && now - account.syncStartedAt < 120_000) ?? false;
   const limitation = limitationMessage(filter, accounts);
@@ -75,9 +99,12 @@ export default function Inbox() {
             { value: "all", label: "All" },
           ]}
           value={open ? "open" : "all"}
-          onChange={(value) => setOpen(value === "open")}
+          onChange={(value) => {
+            setOpen(value === "open");
+            setShown(null);
+          }}
         />
-        <PlatformFilter testIDPrefix="inbox-platform" value={filter} onChange={setFilter} />
+        <PlatformFilter testIDPrefix="inbox-platform" value={filter} onChange={show} />
       </View>
       <FlatList
         data={results}
@@ -100,7 +127,7 @@ export default function Inbox() {
             now={now}
             showPost={!wide}
             selected={item._id === selected?._id}
-            onSelect={() => setSelectedId(item._id === selectedId && !wide ? null : item._id)}
+            onSelect={() => setShown(item._id === selected?._id && !wide ? null : { comment: item, picked: true })}
           />
         )}
         onEndReached={() => {
@@ -111,7 +138,7 @@ export default function Inbox() {
           status === "LoadingFirstPage" ? undefined : (
             <EmptyPage text={limitation ?? (open ? "All caught up." : "No comments yet.")}>
               {open && !limitation ? <Button testID="inbox-show-all" label="Show all" onPress={() => setOpen(false)} /> : null}
-              {filter !== "tiktok" ? (
+              {filter !== "tiktok" || !limitation ? (
                 <Button testID="inbox-sync" variant="ghost" label={syncing ? "Syncing" : "Sync"} disabled={syncing} onPress={() => void syncNow({})} />
               ) : null}
             </EmptyPage>
@@ -131,13 +158,13 @@ export default function Inbox() {
             {selected ? (
               <>
                 <OpenComment comment={selected} now={now} />
-                <ReplyBar comment={selected} autoFocus={selectedId !== null} />
+                <ReplyBar comment={selected} replies={replies} autoFocus={shown?.picked} onType={keep} />
               </>
             ) : null}
           </View>
         ) : null}
       </View>
-      {wide ? null : <ReplyBar comment={selected} aboveTabs onClose={() => setSelectedId(null)} />}
+      {wide ? null : <ReplyBar comment={selected} replies={replies} aboveTabs onType={keep} onDone={close} onSent={(id) => setShown((now) => (now?.comment._id === id ? null : now))} onClose={close} />}
     </View>
   );
 }

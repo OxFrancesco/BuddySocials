@@ -56,13 +56,19 @@ function useScrub(count: number, width: number, pick: number | null, onPick?: (i
   }, [count, last, onPick, pick, width]);
 }
 
-/** Columns over time. The newest one is full ink, or the one under the finger. `running` is for totals that only grow. */
+/** The values one column stands for: their first and last place in the list. */
+export type Span = { from: number; to: number };
+
+/**
+ * Columns over time. The newest one is full ink, or the one under the finger. A column can add up several values when
+ * there is no room for all, so what is picked is always the whole column. `running` is for totals that only grow.
+ */
 export function ArchChart({
   values, pick = null, onPick, color, running = false, label,
 }: {
   values: readonly number[];
-  pick?: number | null;
-  onPick?: (index: number | null) => void;
+  pick?: Span | null;
+  onPick?: (span: Span | null) => void;
   color?: string;
   running?: boolean;
   label?: string;
@@ -71,8 +77,15 @@ export function ArchChart({
   const [box, onLayout] = useBox();
   const { columns, size } = useMemo(() => (running ? sample : bucket)(values, fitColumns(box.width)), [box.width, running, values]);
   const paths = useMemo(() => layoutColumns(columns, box.width, box.height), [box, columns]);
-  const scrub = useScrub(values.length, box.width, pick, onPick);
-  const chosen = pick === null ? columns.length - 1 : Math.floor((pick + (columns.length * size - values.length)) / size);
+  // The last column ends on the last value, so a shorter one sits at the start.
+  const lead = columns.length * size - values.length;
+  const choose = useMemo(
+    () => (onPick ? (column: number | null) => onPick(column === null ? null : { from: Math.max(0, column * size - lead), to: (column + 1) * size - lead - 1 }) : undefined),
+    [lead, onPick, size],
+  );
+  const picked = pick === null ? null : Math.floor((pick.to + lead) / size);
+  const scrub = useScrub(columns.length, box.width, picked, choose);
+  const chosen = picked ?? columns.length - 1;
   const ink = color ?? c.fg;
   return (
     <GestureDetector gesture={scrub}>

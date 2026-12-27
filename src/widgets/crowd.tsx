@@ -9,7 +9,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { api } from "../../convex/_generated/api";
 import type { PostSummary } from "../../convex/dashboard";
 import { compact, relativeTime } from "@shared/format";
-import { METRIC_LABEL, type DashboardMetric } from "@shared/metrics";
+import type { DashboardMetric } from "@shared/metrics";
 import { useNow } from "@/lib/hooks";
 import { BOXED_TEXT, motion, useColors } from "@/theme";
 import { Byline } from "@/ui/byline";
@@ -105,6 +105,8 @@ export function Crowd({ posts, metric, most }: { posts: PostSummary[]; metric: D
   const t = useSharedValue(1);
   const gaze = useSharedValue<{ x: number; y: number } | null>(null);
   const seat = line.findIndex((person) => person.key === EYES);
+  /** The person under the finger. `focus` only follows after React has drawn, which is too late to tick once per person. */
+  const last = useSharedValue(-1);
 
   useEffect(() => {
     if (focus.get() === at) return;
@@ -131,6 +133,7 @@ export function Crowd({ posts, metric, most }: { posts: PostSummary[]; metric: D
     return Gesture.Pan()
       .activeOffsetX([-8, 8])
       .failOffsetY([-14, 14])
+      .onStart(() => last.set(focus.get()))
       .onUpdate((event) => {
         const all = keys.length - 1 + OPEN;
         const unit = (width - GAP * (keys.length - 1)) / all;
@@ -149,10 +152,12 @@ export function Crowd({ posts, metric, most }: { posts: PostSummary[]; metric: D
           const dx = event.x - middle;
           gaze.set({ x: Math.max(-1, Math.min(1, dx / 90)), y: -0.2 });
         }
-        if (hit !== focus.get()) scheduleOnRN(pick, hit);
+        if (hit === last.get()) return;
+        last.set(hit);
+        scheduleOnRN(pick, hit);
       })
       .onFinalize(() => gaze.set(null));
-  }, [box.width, focus, gaze, line, seat]);
+  }, [box.width, focus, gaze, last, line, seat]);
 
   if (!open) return null;
   const enter = () => (open.post ? router.push({ pathname: "/post/[id]", params: { id: open.post._id } }) : openWaitingDrafts());
@@ -208,17 +213,9 @@ export function Crowd({ posts, metric, most }: { posts: PostSummary[]; metric: D
           )}
         </View>
         {open.post ? (
-          <View style={{ alignItems: "flex-end" }}>
-            <Num size={22} maxFontSizeMultiplier={BOXED_TEXT}>
-              {compact(open.post[field] ?? 0)}
-            </Num>
-            {/* Views is what a number beside a post means; any other choice says its name. */}
-            {field === "views" ? null : (
-              <Small size={12} maxFontSizeMultiplier={BOXED_TEXT}>
-                {METRIC_LABEL[field]}
-              </Small>
-            )}
-          </View>
+          <Num size={22} maxFontSizeMultiplier={BOXED_TEXT}>
+            {compact(open.post[field] ?? 0)}
+          </Num>
         ) : null}
         <Icon name="next" size={20} />
       </Pressable>

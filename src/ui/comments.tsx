@@ -54,6 +54,8 @@ export function CommentRow({
   const c = useColors();
   const handle = useAccountHandles().get(comment.accountId);
   const failed = comment.reply?.status === "failed";
+  // The lighter grey is too faint on the fill of the selected comment.
+  const quiet = selected ? "soft" : "meta";
   return (
     <Pressable
       testID={`comment-${comment._id}`}
@@ -79,17 +81,17 @@ export function CommentRow({
           </Strong>
           <PlatformLogo platform={comment.platform} size={13} tint={c.soft} />
           {handle ? (
-            <Small numberOfLines={1} style={{ flexShrink: 1 }}>
+            <Small tone={quiet} numberOfLines={1} style={{ flexShrink: 1 }}>
               {handle}
             </Small>
           ) : null}
-          <Num tone="meta">{relativeTime(comment.publishedAt, now)}</Num>
+          <Num tone={quiet}>{relativeTime(comment.publishedAt, now)}</Num>
         </View>
         <Body size={16}>{comment.text}</Body>
-        {showPost && comment.postTitle ? <Small numberOfLines={1}>On: {comment.postTitle}</Small> : null}
+        {showPost && comment.postTitle ? <Small tone={quiet} numberOfLines={1}>On: {comment.postTitle}</Small> : null}
         {comment.reply ? (
           <View style={{ borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 12, marginTop: 6, gap: 2 }}>
-            <Small tone={failed ? "danger" : "meta"}>
+            <Small tone={failed ? "danger" : quiet}>
               {comment.reply.status === "sending"
                 ? "Sending"
                 : failed
@@ -104,47 +106,91 @@ export function CommentRow({
   );
 }
 
-/** Sticks to the keyboard. Appears when a comment is selected; beside a list it stays, so it has no `onClose`. */
-export function ReplyBar({ comment, onClose, aboveTabs = false, autoFocus = true }: { comment: CommentItem | null; onClose?: () => void; aboveTabs?: boolean; autoFocus?: boolean }) {
+type Writing = { text?: string; error?: string; sending?: boolean };
+
+/**
+ * Replies being written, kept by comment for as long as the page is open. Syncing, folding the phone or looking at
+ * another comment never touches them, and each one can only go to the comment it was written for.
+ */
+export function useReplies() {
+  const reply = useMutation(api.comments.reply);
+  const [writing, setWriting] = useState<Readonly<Record<string, Writing>>>({});
+  const change = (id: string, next: Writing) => setWriting((all) => ({ ...all, [id]: { ...all[id], ...next } }));
+  const forget = (id: string) =>
+    setWriting((all) => {
+      const { [id]: _, ...rest } = all;
+      return rest;
+    });
+  /** A reply that failed to go out comes back to be sent again. */
+  const textOf = (comment: CommentItem) => writing[comment._id]?.text ?? (comment.reply?.status === "failed" ? comment.reply.text : "");
+
+  return {
+    textOf,
+    errorOf: (id: string) => writing[id]?.error ?? null,
+    isSending: (id: string) => writing[id]?.sending === true,
+    /** True once someone typed something for this comment that hasn't been sent. */
+    isWriting: (id: string) => (writing[id]?.text ?? "").trim() !== "",
+    type: (id: string, text: string) => change(id, { text, error: undefined }),
+    forget,
+    async send(comment: CommentItem): Promise<boolean> {
+      const id = comment._id;
+      const text = textOf(comment);
+      change(id, { sending: true, error: undefined });
+      try {
+        await reply({ commentId: id, text });
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        // Words added while it was on its way weren't sent, so they stay.
+        setWriting((all) => {
+          const { [id]: sent, ...rest } = all;
+          return sent?.text === undefined || sent.text === text ? rest : { ...rest, [id]: { text: sent.text } };
+        });
+        return true;
+      } catch (cause) {
+        change(id, { sending: false, error: cause instanceof Error ? cause.message.replace(/^.*Uncaught Error: /, "").split("\n")[0]! : "Reply failed." });
+        return false;
+      }
+    },
+  };
+}
+
+/** Sticks to the keyboard and writes to the one comment it names. Beside a list it stays, so there it has no `onClose`. */
+export function ReplyBar({
+  comment, replies, onType, onDone, onSent, onClose, aboveTabs = false, autoFocus = true,
+}: {
+  comment: CommentItem | null;
+  replies: ReturnType<typeof useReplies>;
+  onType?: () => void;
+  /** After "Mark done" or "Reopen". */
+  onDone?: () => void;
+  onSent?: (id: Id<"comments">) => void;
+  onClose?: () => void;
+  aboveTabs?: boolean;
+  autoFocus?: boolean;
+}) {
   const c = useColors();
   const insets = useSafeAreaInsets();
-  const reply = useMutation(api.comments.reply);
   const setDone = useMutation(api.comments.setDone);
-  const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
-    setText(comment?.reply?.status === "failed" ? comment.reply.text : "");
-    setError(null);
     if (!comment || !autoFocus) return;
     const timer = setTimeout(() => input.current?.focus(), 50);
     return () => clearTimeout(timer);
   }, [comment?._id]);
 
   if (!comment) return null;
+  const text = replies.textOf(comment);
+  const error = replies.errorOf(comment._id);
   const canToggleDone = comment.reply === null || comment.reply.status === "failed";
   const isDone = comment.state === "done";
   const bottom = Math.max(6, insets.bottom);
-
-  async function send() {
-    if (!comment) return;
-    try {
-      await reply({ commentId: comment._id, text });
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setText("");
-      onClose?.();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message.replace(/^.*Uncaught Error: /, "").split("\n")[0]! : "Reply failed.");
-    }
-  }
 
   return (
     // What lies under the bar while the keyboard is closed (the tabs, or the phone's own bar) is hidden behind the open keyboard.
     <KeyboardStickyView offset={{ closed: 0, opened: aboveTabs ? TABS_HEIGHT + bottom : bottom }}>
       <View style={{ borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg, paddingHorizontal: PAD, paddingTop: 4, paddingBottom: aboveTabs ? 12 : 12 + bottom, gap: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <Small size={14} tone="soft" numberOfLines={1} style={{ flex: 1 }}>
+          <Small testID="replying-to" size={14} tone="soft" numberOfLines={1} style={{ flex: 1 }}>
             Replying to {author(comment)} on {PLATFORM_LABEL[comment.platform]}
           </Small>
           {canToggleDone ? (
@@ -154,7 +200,8 @@ export function ReplyBar({ comment, onClose, aboveTabs = false, autoFocus = true
               label={isDone ? "Reopen" : "Mark done"}
               onPress={() => {
                 void setDone({ commentId: comment._id, done: !isDone });
-                onClose?.();
+                replies.forget(comment._id);
+                onDone?.();
               }}
             />
           ) : null}
@@ -171,13 +218,24 @@ export function ReplyBar({ comment, onClose, aboveTabs = false, autoFocus = true
             testID="reply-input"
             accessibilityLabel="Write a reply"
             value={text}
-            onChangeText={setText}
+            onChangeText={(next) => {
+              replies.type(comment._id, next);
+              onType?.();
+            }}
             placeholder="Write a reply"
             multiline
             maxLength={2000}
             style={{ flex: 1, maxHeight: 120 }}
           />
-          <Button testID="send-reply" variant="primary" icon="send" iconOnly label="Send" onPress={() => void send()} disabled={text.trim().length === 0} />
+          <Button
+            testID="send-reply"
+            variant="primary"
+            icon="send"
+            iconOnly
+            label="Send"
+            onPress={() => void replies.send(comment).then((sent) => (sent ? onSent?.(comment._id) : undefined))}
+            disabled={text.trim().length === 0 || replies.isSending(comment._id)}
+          />
         </View>
       </View>
     </KeyboardStickyView>

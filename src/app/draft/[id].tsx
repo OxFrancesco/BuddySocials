@@ -614,6 +614,10 @@ export default function DraftEditor() {
                           {note}
                         </Num>
                       </View>
+                    ) : editable ? (
+                      <View testID={`draft-media-pencil-${index}`} style={{ position: "absolute", left: 6, bottom: 6, padding: 4, borderRadius: 6, backgroundColor: "rgba(0,0,0,0.62)" }}>
+                        <Icon name="pencil" size={14} color="#FFFFFF" />
+                      </View>
                     ) : null}
                   </Pressable>
                   {locked || tile.state === "uploading" ? null : (
@@ -729,7 +733,7 @@ export default function DraftEditor() {
                 options={(["core", ...selectedPlatforms] as CopyTab[]).map((tab) => ({
                   value: tab,
                   label: tab === "core" ? "Core" : cleanOverrides[tab] ? `${PLATFORM_LABEL[tab]}, tailored` : PLATFORM_LABEL[tab],
-                  ...(tab === "core" ? {} : { icon: (tint: string) => <PlatformLogo platform={tab} size={17} tint={tint} /> }),
+                  ...(tab === "core" ? {} : { icon: (tint: string) => <PlatformLogo platform={tab} size={17} tint={tint} />, ...(cleanOverrides[tab] ? { note: "tailored" } : {}) }),
                 }))}
                 value={copyTab}
                 onChange={setCopyTab}

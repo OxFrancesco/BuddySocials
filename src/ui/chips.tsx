@@ -7,7 +7,7 @@ import { Fill } from "./fill";
 import { PlatformLogo } from "./platform-logo";
 
 /** With an icon, only the icon shows and the label becomes its accessible name. */
-export type Option<T extends string | number> = { value: T; label: string; icon?: (tint: string) => ReactNode };
+export type Option<T extends string | number> = { value: T; label: string; icon?: (tint: string) => ReactNode; /** A word shown beside the icon. */ note?: string };
 
 /** "All" plus one logo per platform. */
 export function platformOptions(withAll: false, list?: readonly Platform[]): Option<Platform>[];
@@ -61,11 +61,14 @@ export function Chips<T extends string | number>({
         style={{ minHeight: TOUCH, minWidth: TOUCH, alignItems: "center", justifyContent: "center" }}
       >
         <View
-          style={{ minHeight: 36, minWidth: 40, paddingHorizontal: option.icon ? 0 : 12, paddingVertical: 4, alignItems: "center", justifyContent: "center" }}
+          style={{ minHeight: 36, minWidth: 40, paddingHorizontal: option.icon && !option.note ? 0 : 12, paddingVertical: 4, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" }}
         >
           <Fill on={active} />
           {option.icon ? (
-            option.icon(active ? c.fg : c.soft)
+            <>
+              {option.icon(active ? c.fg : c.soft)}
+              {option.note ? <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: active ? c.fg : c.soft }}>{option.note}</Text> : null}
+            </>
           ) : (
             <Text style={{ fontFamily: font.medium, fontSize: 15, lineHeight: 20, color: active ? c.fg : c.soft }}>{option.label}</Text>
           )}
