@@ -1,5 +1,5 @@
 import { Effect, Schedule, Schema } from "effect";
-import { productUrl, type TrendPlatform } from "../../shared/agent";
+import { GOOGLE_PAGE_ERROR, isGooglePage, productUrl, type TrendPlatform } from "../../shared/agent";
 import { agentKey } from "./agentKeys";
 
 /** Reading product pages and finding public posts, through Context.dev and Exa. */
@@ -95,6 +95,7 @@ const usableImage = (url: string) =>
 const largeAppleImage = (url: string) => url.replace(/\/\d+x\d+bb\.(jpg|png|webp)$/, "/1290x2796bb.jpg");
 
 export const readProductPage = Effect.fn("Agent.readProductPage")(function* (url: string) {
+  if (isGooglePage(url)) return yield* fail(GOOGLE_PAGE_ERROR);
   if (/^https:\/\/apps\.apple\.com\//.test(url)) {
     const { parsed } = yield* scrape(AppStorePage, { url, formats: { parse: true }, parseParams: { type: "prebuilt", parser: "app-store" } });
     if (parsed.data === null) return yield* fail("Couldn't read that App Store page. Check the link.");

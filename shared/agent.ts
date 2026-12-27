@@ -61,6 +61,14 @@ export const POST_SEARCH_USD = 0.007;
 export const ESTIMATED_USD = { research: 0.05, trends: 0.08, text: 0.03, images: 0.25, video: 0.4 } as const;
 export const DEFAULT_DAILY_USD = 3;
 
+/**
+ * YouTube and Google pages, Google Play included. YouTube's API rules forbid us to scrape any of them, directly or
+ * through a service (Developer Policies, III.E.6).
+ */
+export const isGooglePage = (url: string) =>
+  /(^|\.)(youtube(-nocookie|kids)?\.com|youtu\.be|google(\.[a-z]{2,3}){1,2}|goo\.gl|g\.co)$/.test(new URL(url).hostname.toLowerCase());
+export const GOOGLE_PAGE_ERROR = "Ideas can't read Google Play, YouTube or other Google pages. Enter your website or App Store link.";
+
 /** A public web page address, tidied, or null when it isn't one. */
 export function productUrl(input: string): string | null {
   const text = input.trim();

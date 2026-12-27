@@ -304,7 +304,7 @@ const TOOLS = [
   {
     name: "add_product",
     description:
-      "Gives the marketing agent a product to promote, from a public website, App Store or Google Play link. It reads the page and then looks for trends, which takes a minute or two. Follow it with get_agent.",
+      "Gives the marketing agent a product to promote, from a public website or App Store link. It can't read Google Play, YouTube or other Google pages. It reads the page and then looks for trends, which takes a minute or two. Follow it with get_agent.",
     inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false },
   },
   {

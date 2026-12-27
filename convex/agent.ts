@@ -7,7 +7,7 @@ import { agentIsSetUp } from "./lib/agentKeys";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { agentKindValidator, formatValidator, trendPostValidator } from "./validators";
-import { accountsFor, DEFAULT_DAILY_USD, MAX_NOTE, MAX_PRODUCTS, productUrl, STALLED_MS, type AgentKind, type Format } from "../shared/agent";
+import { accountsFor, DEFAULT_DAILY_USD, GOOGLE_PAGE_ERROR, isGooglePage, MAX_NOTE, MAX_PRODUCTS, productUrl, STALLED_MS, type AgentKind, type Format } from "../shared/agent";
 import { dayKey } from "../shared/format";
 import { postViews } from "../shared/metrics";
 import type { Platform } from "../shared/platforms";
@@ -47,7 +47,8 @@ const productsOf = (ctx: QueryCtx, owner: string) =>
 async function addFor(ctx: MutationCtx, owner: string, input: string): Promise<Id<"products">> {
   requireSetUp();
   const url = productUrl(input);
-  if (url === null) throw new Error("Enter a public website, App Store, or Google Play link.");
+  if (url === null) throw new Error("Enter a public website or App Store link.");
+  if (isGooglePage(url)) throw new Error(GOOGLE_PAGE_ERROR);
   const products = await productsOf(ctx, owner);
   const same = products.find((product) => product.url === url);
   const stalled = same?.status === "reading" && Date.now() - same.createdAt > STALLED_MS;

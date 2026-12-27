@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { receipt } from "../shared/files";
-import { productUrl, settleOverview } from "../shared/agent";
+import { isGooglePage, productUrl, settleOverview } from "../shared/agent";
 
 const modules = {
   "./_generated/api.js": () => import("./_generated/api"),
@@ -177,6 +177,10 @@ test("nobody can use someone else's product, and only public pages are read", as
   expect((await other.query(api.agent.overview, {}))!.products).toEqual([]);
   expect(["http://localhost:3000", "https://127.0.0.1/", "https://10.0.0.1", "file:///etc/passwd", "https://a:b@x.com", "printer.local", "hello"].map(productUrl)).toEqual(Array(7).fill(null));
   expect(productUrl(" Example.com/app#top ")).toBe("https://example.com/app");
+  const google = ["https://play.google.com/store/apps/details?id=a", "https://www.youtube.com/@a", "https://youtu.be/a", "https://sites.google.com/view/a", "https://www.google.co.uk/a"];
+  expect(google.filter((url) => !isGooglePage(url))).toEqual([]);
+  expect(["https://tidepool.app/", "https://notgoogle.com/", "https://google.tidepool.app/", "https://apps.apple.com/app/id1"].filter(isGooglePage)).toEqual([]);
+  expect(t.withIdentity({ tokenIdentifier: "me", subject: "me", issuer: "test" }).mutation(api.agent.addProduct, { url: google[0]! })).rejects.toThrow("Ideas can't read Google Play");
 });
 
 test("deleting the account while a post is being made leaves nothing behind", async () => {
