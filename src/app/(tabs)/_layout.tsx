@@ -5,9 +5,10 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import { useWide } from "@/lib/hooks";
+import { Fill } from "@/ui/fill";
 import { Icon, type IconName } from "@/ui/icon";
 import { Num } from "@/ui/text";
-import { RAIL, corner, useColors } from "@/theme";
+import { RAIL, useColors } from "@/theme";
 
 const TABS: Record<string, { label: string; icon: IconName }> = {
   index: { label: "Home", icon: "home" },
@@ -53,7 +54,7 @@ function TabBar({ state, navigateToTab }: BottomTabBarProps) {
             style={({ pressed }) => [{ minHeight: 48, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 }, wide ? null : { flex: 1 }]}
           >
             <View
-              style={[
+              style={
                 {
                   minWidth: 50,
                   height: wide ? 48 : 40,
@@ -62,11 +63,10 @@ function TabBar({ state, navigateToTab }: BottomTabBarProps) {
                   alignItems: "center",
                   justifyContent: "center",
                   columnGap: 5,
-                  backgroundColor: active ? c.accent : "transparent",
-                },
-                corner,
-              ]}
+                }
+              }
             >
+              <Fill on={active} />
               <Icon name={tab.icon} color={active ? c.fg : c.soft} />
               {count ? (
                 <Num size={wide ? 11 : 13} tone={active ? "fg" : "soft"} maxFontSizeMultiplier={1.2} style={wide ? { lineHeight: 13 } : null}>

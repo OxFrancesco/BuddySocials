@@ -2,7 +2,7 @@ import { useClerk, useUser } from "@clerk/expo";
 import { useMutation, useQuery } from "convex/react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, Platform as RNPlatform, ScrollView, View } from "react-native";
+import { Platform as RNPlatform, ScrollView, View } from "react-native";
 import { requestPinWidget } from "react-native-android-widget";
 import { HOME_WIDGETS } from "@/home-widgets/task-handler";
 import { api } from "../../../convex/_generated/api";
@@ -13,6 +13,7 @@ import { useNow } from "@/lib/hooks";
 import { isAccountSyncing, syncErrorText } from "@/lib/sync";
 import { Bar } from "@/ui/bar";
 import { AddButton, Button } from "@/ui/button";
+import { ask } from "@/ui/dialog";
 import { EmptyPage } from "@/ui/empty";
 import { PlatformLogo } from "@/ui/platform-logo";
 import { Body, Num, Small, Strong, Word, type Tone } from "@/ui/text";
@@ -64,7 +65,7 @@ export default function Accounts() {
   const rows = PLATFORMS.flatMap((platform) => accounts?.filter((account) => account.platform === platform) ?? []);
 
   const confirmRemove = (account: Account) =>
-    Alert.alert(`Remove ${account.handle}?`, undefined, [
+    ask(`Remove ${account.handle}?`, undefined, [
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => void disconnect({ accountId: account._id }) },
     ]);

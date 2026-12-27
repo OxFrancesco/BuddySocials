@@ -9,7 +9,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { api } from "../../convex/_generated/api";
 import type { PostSummary } from "../../convex/dashboard";
 import { compact, relativeTime } from "@shared/format";
-import type { DashboardMetric } from "@shared/metrics";
+import { METRIC_LABEL, type DashboardMetric } from "@shared/metrics";
 import { useNow } from "@/lib/hooks";
 import { BOXED_TEXT, motion, useColors } from "@/theme";
 import { Byline } from "@/ui/byline";
@@ -208,9 +208,17 @@ export function Crowd({ posts, metric, most }: { posts: PostSummary[]; metric: D
           )}
         </View>
         {open.post ? (
-          <Num size={22} maxFontSizeMultiplier={BOXED_TEXT}>
-            {compact(open.post[field] ?? 0)}
-          </Num>
+          <View style={{ alignItems: "flex-end" }}>
+            <Num size={22} maxFontSizeMultiplier={BOXED_TEXT}>
+              {compact(open.post[field] ?? 0)}
+            </Num>
+            {/* Views is what a number beside a post means; any other choice says its name. */}
+            {field === "views" ? null : (
+              <Small size={12} maxFontSizeMultiplier={BOXED_TEXT}>
+                {METRIC_LABEL[field]}
+              </Small>
+            )}
+          </View>
         ) : null}
         <Icon name="next" size={20} />
       </Pressable>

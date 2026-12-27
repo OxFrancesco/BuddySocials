@@ -3,7 +3,7 @@ import type { FunctionReturnType } from "convex/server";
 import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Alert, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { KIND_LABEL, MAX_PRODUCTS, settleOverview, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
@@ -12,6 +12,7 @@ import { useNow } from "@/lib/hooks";
 import { PAD, useColors } from "@/theme";
 import { Button } from "./button";
 import { Chips } from "./chips";
+import { ask } from "./dialog";
 import { Busy } from "./empty";
 import { Field } from "./field";
 import { PlatformLogo } from "./platform-logo";
@@ -25,12 +26,12 @@ type AgentPost = Overview["posts"][number];
 const message = (error: unknown) => (error instanceof Error ? (/Uncaught Error: ([^\n]+)/.exec(error.message)?.[1] ?? "Something went wrong. Try again.") : "Something went wrong. Try again.");
 
 /** Runs a request and shows the server's reason when it refuses. */
-async function ask(work: Promise<unknown>): Promise<boolean> {
+async function attempt(work: Promise<unknown>): Promise<boolean> {
   try {
     await work;
     return true;
   } catch (error) {
-    Alert.alert(message(error));
+    ask(message(error));
     return false;
   }
 }
@@ -46,7 +47,7 @@ function AddProduct({ onAdded }: { onAdded: (id: string) => void }) {
   const submit = async () => {
     if (!url.trim() || busy) return;
     setBusy(true);
-    await ask(
+    await attempt(
       add({ url }).then((id) => {
         setUrl("");
         onAdded(id);
@@ -110,7 +111,7 @@ function TrendCard({ product, trend, making }: { product: Product; trend: Trend;
   const [asked, setAsked] = useState<AgentKind | null>(null);
   const start = async (kind: AgentKind) => {
     setAsked(kind);
-    await ask(make({ productId: product._id, trendId: trend._id, kind }));
+    await attempt(make({ productId: product._id, trendId: trend._id, kind }));
     setAsked(null);
   };
   const busy = (kind: AgentKind) => asked === kind || making.includes(kind);
@@ -131,7 +132,7 @@ function TrendCard({ product, trend, making }: { product: Product; trend: Trend;
   );
 }
 
-function MadePost({ post, title }: { post: AgentPost; title: string }) {
+function MadePost({ post, title, first }: { post: AgentPost; title: string; first: boolean }) {
   const c = useColors();
   const dismiss = useMutation(api.agent.dismiss);
   const ready = post.state === "ready" && post.draftId !== null;
@@ -148,12 +149,12 @@ function MadePost({ post, title }: { post: AgentPost; title: string }) {
       ) : null}
     </View>
   );
-  const row = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border } as const;
+  const row = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderTopColor: c.border } as const;
   if (failed) {
     return (
       <View testID={`made-${post._id}`} style={row}>
         {words}
-        <Button testID={`dismiss-${post._id}`} label="Dismiss" accessibilityLabel={`Dismiss ${title}`} onPress={() => void ask(dismiss({ agentPostId: post._id }))} />
+        <Button testID={`dismiss-${post._id}`} label="Dismiss" accessibilityLabel={`Dismiss ${title}`} onPress={() => void attempt(dismiss({ agentPostId: post._id }))} />
       </View>
     );
   }
@@ -163,7 +164,7 @@ function MadePost({ post, title }: { post: AgentPost; title: string }) {
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${state}`}
       disabled={post.state === "making"}
-      onPress={() => (ready ? router.push({ pathname: "/draft/[id]", params: { id: post.draftId! } }) : void ask(dismiss({ agentPostId: post._id })))}
+      onPress={() => (ready ? router.push({ pathname: "/draft/[id]", params: { id: post.draftId! } }) : void attempt(dismiss({ agentPostId: post._id })))}
       style={({ pressed }) => ({ ...row, opacity: pressed ? 0.6 : 1 })}
     >
       {words}
@@ -178,9 +179,9 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
   const again = useMutation(api.agent.addProduct);
   const name = product.name ?? hostOf(product.url);
   const confirmRemove = () =>
-    Alert.alert(`Remove ${name}?`, "Its ideas will be removed. Saved drafts stay in Drafts.", [
+    ask(`Remove ${name}?`, "Its ideas will be removed. Saved drafts stay in Drafts.", [
       { text: "Keep", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => void ask(remove({ productId: product._id })) },
+      { text: "Remove", style: "destructive", onPress: () => void attempt(remove({ productId: product._id })) },
     ]);
   const waiting = product.status === "reading" ? "Reading the page" : product.searching ? "Finding popular posts" : null;
   const problem = product.status === "failed" ? product.error : product.trendsError;
@@ -189,8 +190,8 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
       {product.summary ? <Body tone="soft">{product.summary}</Body> : null}
       {posts.length > 0 ? (
         <View>
-          {posts.map((post) => (
-            <MadePost key={post._id} post={post} title={product.trends.find((trend) => trend._id === post.trendId)?.title ?? name} />
+          {posts.map((post, index) => (
+            <MadePost key={post._id} first={index === 0} post={post} title={product.trends.find((trend) => trend._id === post.trendId)?.title ?? name} />
           ))}
         </View>
       ) : null}
@@ -204,7 +205,7 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
           <Button
             testID="find-trends"
             label={product.status === "failed" ? "Try again" : "Refresh ideas"}
-            onPress={() => void ask(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
+            onPress={() => void attempt(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
           />
         )}
         <Button testID="remove-product" variant="ghost" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={confirmRemove} />

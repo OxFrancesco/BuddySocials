@@ -14,6 +14,7 @@ import { createConvexClerkAuth } from "@/lib/convex-clerk-auth";
 import { clerkPublishableKey, convexUrl } from "@/lib/config";
 import { HomeWidgetSync } from "@/home-widgets/sync";
 import { AutoSync, SYNC_VISIBLE_MS } from "@/lib/sync";
+import { DialogHost } from "@/ui/dialog";
 import { LaunchScreen } from "@/ui/launch-screen";
 import { Body } from "@/ui/text";
 import { useColors } from "@/theme";
@@ -83,6 +84,7 @@ function Navigator() {
           <Routes signedIn={signedIn} />
         </View>
       ) : null}
+      <DialogHost />
       {launching ? <LaunchScreen canSkip={signedIn} onFinish={finish} /> : null}
     </View>
   );

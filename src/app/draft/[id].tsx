@@ -4,7 +4,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Image, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image, Pressable, ScrollView, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
@@ -32,7 +32,9 @@ import { useWide } from "@/lib/hooks";
 import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
 import { Chips } from "@/ui/chips";
+import { ask } from "@/ui/dialog";
 import { Field } from "@/ui/field";
+import { Fill } from "@/ui/fill";
 import { Icon } from "@/ui/icon";
 import { MediaEditor } from "@/ui/media-editor";
 import { Face, arch } from "@/ui/picture";
@@ -336,7 +338,7 @@ export default function DraftEditor() {
     setBusy(true);
     try {
       await updateYouTubePost({ accountId, videoId, visibility: "public" });
-      Alert.alert("YouTube video is now public.");
+      ask("YouTube video is now public.");
     } catch (cause) {
       setError(sentence(cause, "Couldn't update YouTube visibility."));
     } finally {
@@ -353,15 +355,15 @@ export default function DraftEditor() {
     if (!savedId || !fresh) return;
     const pending = fresh.targets.filter((target) => target.state !== "published");
     if (pending.length === 0 || pending.some((target) => target.issues.length > 0)) return;
-    Alert.alert(`Post to ${pending.map((target) => target.handle).join(", ")}?`, undefined, [
+    ask(`Post to ${pending.map((target) => target.handle).join(", ")}?`, undefined, [
       { text: "Cancel", style: "cancel" },
-      { text: "Publish", onPress: () => void send(savedId) },
+      { text: "Publish", style: "primary", onPress: () => void send(savedId) },
     ]);
   }
 
   function confirmDelete() {
     if (draftId === null) return;
-    Alert.alert("Delete this draft?", undefined, [
+    ask("Delete this draft?", undefined, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -493,7 +495,7 @@ export default function DraftEditor() {
   }
 
   function openCamera() {
-    Alert.alert("Camera", undefined, [
+    ask("Camera", undefined, [
       { text: "Take photo", onPress: () => void add("photo") },
       { text: "Record video", onPress: () => void add("video") },
       { text: "Cancel", style: "cancel" },
@@ -676,8 +678,9 @@ export default function DraftEditor() {
                 accessibilityLabel={`${PLATFORM_LABEL[account.platform]}, ${account.handle}`}
                 disabled={locked}
                 onPress={() => toggle(account._id)}
-                style={[{ minHeight: TOUCH, maxWidth: "100%", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: active ? c.accent : "transparent" }, corner]}
+                style={{ minHeight: TOUCH, maxWidth: "100%", paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8 }}
               >
+                <Fill on={active} />
                 <PlatformLogo platform={account.platform} size={16} tint={active ? c.fg : c.soft} />
                 <Body numberOfLines={1} tone={active ? "fg" : "soft"} style={{ flexShrink: 1, fontFamily: font.medium }}>
                   {account.handle}
@@ -786,9 +789,10 @@ export default function DraftEditor() {
       {results.length > 0 ? (
         <View>
           {results.map((target, index) => (
-            <View key={target.accountId} testID={`draft-result-${target.accountId}`} style={{ minHeight: 52, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: c.border }}>
+            <View key={target.accountId} testID={`draft-result-${target.accountId}`} style={{ minHeight: 52, paddingVertical: 6, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: c.border }}>
               <PlatformLogo platform={target.platform} size={16} />
-              <View style={{ flex: 1 }}>
+              {/* With two buttons after it, the name keeps its line and they move under it. */}
+              <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130 }}>
                 <Body numberOfLines={1}>{target.handle}</Body>
                 {target.state === "failed" ? (
                   <Body size={14} tone="danger">

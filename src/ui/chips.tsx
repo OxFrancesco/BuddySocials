@@ -2,7 +2,8 @@ import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { PLATFORMS, PLATFORM_LABEL, type Platform } from "@shared/platforms";
-import { TOUCH, corner, font, useColors } from "@/theme";
+import { TOUCH, font, useColors } from "@/theme";
+import { Fill } from "./fill";
 import { PlatformLogo } from "./platform-logo";
 
 /** With an icon, only the icon shows and the label becomes its accessible name. */
@@ -60,11 +61,9 @@ export function Chips<T extends string | number>({
         style={{ minHeight: TOUCH, minWidth: TOUCH, alignItems: "center", justifyContent: "center" }}
       >
         <View
-          style={[
-            { minHeight: 36, minWidth: 40, paddingHorizontal: option.icon ? 0 : 12, paddingVertical: 4, alignItems: "center", justifyContent: "center", backgroundColor: active ? c.accent : "transparent" },
-            corner,
-          ]}
+          style={{ minHeight: 36, minWidth: 40, paddingHorizontal: option.icon ? 0 : 12, paddingVertical: 4, alignItems: "center", justifyContent: "center" }}
         >
+          <Fill on={active} />
           {option.icon ? (
             option.icon(active ? c.fg : c.soft)
           ) : (
