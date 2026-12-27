@@ -42,8 +42,9 @@ await write("assets/android-icon-monochrome.png", svg({ size: 1024, background: 
 // Legacy, store and desktop icon: full square, eyes scaled up since no launcher mask crops it.
 await write("assets/icon.png", svg({ size: 1024, background: CORAL, scale: 1.28 }));
 await write("site/icon.png", svg({ size: 192, background: CORAL, scale: 1.28 }));
-// Splash: the eyes alone on the black splash background. The launch screen starts from this size.
-await write("assets/splash-icon.png", svg({ size: 512, background: null, pupil: "#000000", scale: 1.6 }));
+// Splash: the eyes alone on the black splash background. The launch screen draws them at the same size.
+// 1024 px, because Android's sharpest screens show the 160dp image at 640 px.
+await write("assets/splash-icon.png", svg({ size: 1024, background: null, pupil: "#000000", scale: 1.6 }));
 
 // Preview sheet: circle, squircle and themed masks side by side, for checking crops.
 const tile = 220;
