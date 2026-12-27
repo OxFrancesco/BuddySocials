@@ -1,3 +1,4 @@
+import { Children } from "react";
 import { FlexWidget, SvgWidget, TextWidget } from "react-native-android-widget";
 import { compact, percentChange, relativeTime, signedPercent } from "@shared/format";
 import { PLATFORM_LABEL, platformLogoSvg, type Platform } from "@shared/platforms";
@@ -47,7 +48,8 @@ function Shell({
           flexGap: stack ? 12 : 0,
         }}
       >
-        {children}
+        {/* The widget library leaves room for a missing child too, so only real ones go in. */}
+        {Children.toArray(children)}
       </FlexWidget>
       {/* Columns stand on the widget's bottom edge, like in the app. */}
       {chart ? <FlexWidget style={{ paddingHorizontal: PAD, flexDirection: "row" }}>{chart}</FlexWidget> : null}
@@ -399,19 +401,21 @@ export function LatestPostWidget({ snapshot, picture, c, ...size }: Themed & { s
       style={{ width: size.width, height: size.height, backgroundColor: ground(c), borderRadius: RADIUS, flexDirection: "row", alignItems: "flex-end", overflow: "hidden", paddingLeft: PAD, paddingRight: narrow ? PAD : 14 }}
     >
       <FlexWidget style={{ flex: 1, height: "match_parent", flexDirection: "column", justifyContent: "space-between", paddingTop: PAD - 2, paddingBottom: showGrowth ? 0 : PAD - 4 }}>
-        <FlexWidget style={{ flexDirection: "column", flexGap: 5, width: "match_parent" }}>
-          <Words c={c} tone="fg" strong size={short ? 15 : 17} lines={short ? 1 : tall ? 4 : narrow ? 3 : 2} text={post.title} />
-          <Row gap={6}>
-            <Logo c={c} platform={post.platform} size={12} />
-            <Figure c={c} tone="meta" size={12} text={relativeTime(post.publishedAt, Date.now())} />
-          </Row>
-        </FlexWidget>
-        <Row gap={18}>
-          {stats.slice(0, narrow ? 1 : chartWidth < 210 ? 2 : 3).map(([label, value]) => (
-            <Stat key={label} c={c} value={compact(value)} label={label} size={short ? 18 : 24} />
-          ))}
-        </Row>
-        {showGrowth ? <Columns c={c} values={post.curve} running width={chartWidth} height={Math.round(size.height * 0.28)} /> : null}
+        {Children.toArray([
+          <FlexWidget key="words" style={{ flexDirection: "column", flexGap: 5, width: "match_parent" }}>
+            <Words c={c} tone="fg" strong size={short ? 15 : 17} lines={short ? 1 : tall ? 4 : narrow ? 3 : 2} text={post.title} />
+            <Row gap={6}>
+              <Logo c={c} platform={post.platform} size={12} />
+              <Figure c={c} tone="meta" size={12} text={relativeTime(post.publishedAt, Date.now())} />
+            </Row>
+          </FlexWidget>,
+          <Row key="stats" gap={18}>
+            {stats.slice(0, narrow ? 1 : chartWidth < 210 ? 2 : 3).map(([label, value]) => (
+              <Stat key={label} c={c} value={compact(value)} label={label} size={short ? 18 : 24} />
+            ))}
+          </Row>,
+          showGrowth ? <Columns key="growth" c={c} values={post.curve} running width={chartWidth} height={Math.round(size.height * 0.28)} /> : null,
+        ])}
       </FlexWidget>
       {artWidth > 0 ? <FlexWidget style={{ width: 14, height: 1 }} /> : null}
       {artWidth > 0 ? <SvgWidget svg={postSvg({ id: post.id, picture, width: artWidth, height: artHeight })} style={{ width: artWidth, height: artHeight }} /> : null}

@@ -38,3 +38,30 @@ export function layoutColumns(columns: readonly number[], width: number, height:
 
 /** How many columns fit when each needs 6 and the space after it 3. */
 export const fitColumns = (width: number) => Math.max(1, Math.floor((width + 3) / 9));
+
+export type StackLayer = { x: number; y: number; width: number; height: number; series: number };
+
+/**
+ * Several series on top of each other, one stack per point in time. Each stack is an arch of its full height, and the
+ * layers inside it are plain rectangles cut to that arch, so a small layer keeps its real size.
+ */
+export function layoutStacks(series: readonly (readonly number[])[], width: number, height: number, gap: number): { arch: string; layers: StackLayer[] }[] {
+  const count = Math.max(0, ...series.map((values) => values.length));
+  if (count === 0 || width <= 0 || height <= 0) return [];
+  const each = (width - gap * (count - 1)) / count;
+  const totals = Array.from({ length: count }, (_, index) => series.reduce((sum, values) => sum + (values[index] ?? 0), 0));
+  const top = Math.max(1, ...totals);
+  return totals.map((total, index) => {
+    const x = round(index * (each + gap));
+    // Never shorter than its own round top, and the layers share that height in proportion.
+    const tall = total > 0 ? Math.max(each / 2, (total / top) * height) : 0;
+    let y = height - tall;
+    const layers = series.flatMap((values, place) => {
+      const part = total > 0 ? ((values[index] ?? 0) / total) * tall : 0;
+      const layer = { x, y: round(y), width: round(each), height: round(part), series: place };
+      y += part;
+      return part > 0 ? [layer] : [];
+    });
+    return { arch: columnPath(x, each, tall, height), layers };
+  });
+}

@@ -4,8 +4,8 @@ import { View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import Svg, { Path } from "react-native-svg";
-import { bucket, columnPath, fitColumns, layoutColumns, sample } from "@shared/arches";
+import Svg, { ClipPath, Defs, G, Path, Rect } from "react-native-svg";
+import { bucket, columnPath, fitColumns, layoutColumns, layoutStacks, sample } from "@shared/arches";
 import type { Platform } from "@shared/platforms";
 import { useColors } from "@/theme";
 
@@ -118,27 +118,37 @@ export function NetChart({ series, kind, pick, onPick }: { series: readonly NetS
       );
     }
     const gap = count > 14 ? 3 : 6;
+    if (kind === "stack") {
+      return layoutStacks(series.map((entry) => entry.values), width, height, gap).map((stack, index) => (
+        <G key={index} opacity={pick !== null && pick !== index ? 0.3 : 1}>
+          <Defs>
+            <ClipPath id={`stack-${index}`}>
+              <Path d={stack.arch} />
+            </ClipPath>
+          </Defs>
+          <G clipPath={`url(#stack-${index})`}>
+            {stack.layers.map((layer) => (
+              <Rect key={layer.series} x={layer.x} y={layer.y} width={layer.width} height={layer.height + 0.3} fill={c.net[series[layer.series]!.platform]} />
+            ))}
+          </G>
+        </G>
+      ));
+    }
     const slot = (width - gap * (count - 1)) / count;
-    const totals = Array.from({ length: count }, (_, index) => series.reduce((sum, entry) => sum + entry.values[index]!, 0));
-    const top = Math.max(1, ...(kind === "stack" ? totals : series.flatMap((entry) => entry.values)));
-    return Array.from({ length: count }, (_, index) => {
-      const left = index * (slot + gap);
-      const dim = pick !== null && pick !== index ? 0.3 : 1;
-      if (kind === "group") {
-        const each = (slot - (series.length - 1)) / series.length;
-        return series.map((entry, place) =>
-          entry.values[index]! > 0 ? <Path key={`${index}-${entry.platform}`} d={columnPath(left + place * (each + 1), each, (entry.values[index]! / top) * height, height)} fill={c.net[entry.platform]} fillOpacity={dim} /> : null,
-        );
-      }
-      // Tallest colour first, then shorter ones over it, so only the very top is round.
-      let filled = totals[index]!;
-      return series.map((entry) => {
-        const value = entry.values[index]!;
-        const piece = value > 0 ? <Path key={`${index}-${entry.platform}`} d={columnPath(left, slot, (filled / top) * height, height)} fill={c.net[entry.platform]} fillOpacity={dim} /> : null;
-        filled -= value;
-        return piece;
-      });
-    }).flat();
+    const top = Math.max(1, ...series.flatMap((entry) => entry.values));
+    const each = (slot - (series.length - 1)) / series.length;
+    return Array.from({ length: count }, (_, index) =>
+      series.map((entry, place) =>
+        entry.values[index]! > 0 ? (
+          <Path
+            key={`${index}-${entry.platform}`}
+            d={columnPath(index * (slot + gap) + place * (each + 1), each, (entry.values[index]! / top) * height, height)}
+            fill={c.net[entry.platform]}
+            fillOpacity={pick !== null && pick !== index ? 0.3 : 1}
+          />
+        ) : null,
+      ),
+    ).flat();
   }, [c, count, height, kind, pick, series, width]);
   return (
     <GestureDetector gesture={scrub}>

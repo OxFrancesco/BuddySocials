@@ -1,4 +1,4 @@
-import { bucket, columnPath, fitColumns, layoutColumns, sample } from "@shared/arches";
+import { bucket, columnPath, fitColumns, layoutColumns, layoutStacks, sample } from "@shared/arches";
 import { postPicture, postPicturePaths } from "@shared/pictures";
 
 /** Android widgets take pictures as SVG text. These draw the same arches as the app. */
@@ -12,24 +12,12 @@ export function columnsSvg(values: readonly number[], { width, height, ink, pale
   return sheet(width, height, layoutColumns(columns, width, height).map(({ d, index }) => `<path d="${d}" fill="${index >= first ? ink : pale}"/>`).join(""));
 }
 
-/** One column per network on every day, tallest colour behind, so a day reads as one stack. */
+/** One stack a day, each network in its own colour, the biggest on top. */
 export function stackSvg(series: readonly { values: readonly number[]; color: string }[], { width, height }: { width: number; height: number }): string {
-  const count = Math.max(0, ...series.map((entry) => entry.values.length));
-  if (count === 0) return sheet(width, height, "");
-  const gap = 6;
-  const slot = (width - gap * (count - 1)) / count;
-  const totals = Array.from({ length: count }, (_, index) => series.reduce((sum, entry) => sum + (entry.values[index] ?? 0), 0));
-  const top = Math.max(1, ...totals);
-  const body = totals.map((total, index) => {
-    let filled = total;
-    return series.map((entry) => {
-      const value = entry.values[index] ?? 0;
-      const piece = value > 0 ? `<path d="${columnPath(index * (slot + gap), slot, (filled / top) * height, height)}" fill="${entry.color}"/>` : "";
-      filled -= value;
-      return piece;
-    }).join("");
-  });
-  return sheet(width, height, body.join(""));
+  const stacks = layoutStacks(series.map((entry) => entry.values), width, height, 6);
+  const clips = stacks.map((stack, index) => `<clipPath id="s${index}"><path d="${stack.arch}"/></clipPath>`).join("");
+  const body = stacks.map((stack, index) => `<g clip-path="url(#s${index})">${stack.layers.map((layer) => `<rect x="${layer.x}" y="${layer.y}" width="${layer.width}" height="${layer.height + 0.3}" fill="${series[layer.series]!.color}"/>`).join("")}</g>`).join("");
+  return sheet(width, height, `<defs>${clips}</defs>${body}`);
 }
 
 /** A bar with a round end, on a pale track. `pace` marks where today should be. */
