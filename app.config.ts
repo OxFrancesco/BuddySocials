@@ -20,7 +20,7 @@ const W = (name: string, label: string, description: string, cols: number, rows:
 });
 
 /** Inter is made by scripts/fonts.py. The file names are the family names the app uses. */
-const FONTS = ["Inter-Regular", "Inter-Medium", "Inter-SemiBold", "InterDisplay-SemiBold", "IBMPlexMono-Regular"].map((name) => `./assets/fonts/${name}.ttf`);
+const FONTS = ["Inter-Regular", "Inter-Medium", "Inter-SemiBold", "InterDisplay-SemiBold", "IBMPlexMono-Regular"].map((name) => `./assets/fonts/${name}.ttf` as const);
 
 /** Paper and Graphite, the page colours in src/theme.ts. */
 const PAPER = "#FFFFFF";

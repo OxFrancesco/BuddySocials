@@ -104,8 +104,8 @@ export default function Posts() {
             <DraftRow draft={item} onPress={() => openDraft(item._id)} />
           </View>
         )}
-        ListHeaderComponent={noDrafts ? <CleanupBar onlyWithFiles /> : null}
-        ListFooterComponent={noDrafts ? null : <CleanupBar />}
+        ListHeaderComponent={noDrafts ? <CleanupBar onlyWithFiles /> : undefined}
+        ListFooterComponent={noDrafts ? undefined : <CleanupBar />}
         ListEmptyComponent={
           drafts === undefined ? undefined : (
             <EmptyPage>
