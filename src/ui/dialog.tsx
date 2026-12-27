@@ -8,6 +8,8 @@ import { Body, Display } from "./text";
 export type DialogAction = { text: string; style?: "default" | "cancel" | "destructive" | "primary"; onPress?: () => void };
 type Open = { title: string; message?: string; actions: readonly DialogAction[] };
 
+const grow = ZoomIn.withInitialValues({ transform: [{ scale: 0.96 }] }).duration(motion.ui).easing(motion.easeOut);
+
 let open: Open | null = null;
 const listeners = new Set<() => void>();
 function put(next: Open | null) {
@@ -44,7 +46,7 @@ export function DialogHost() {
     <Modal transparent visible animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={leave}>
       <Animated.View entering={FadeIn.duration(motion.ui)} style={[StyleSheet.absoluteFill, { backgroundColor: c.scrim }]} />
       <Pressable accessible={false} onPress={leave} style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
-        <Animated.View entering={(reduced ? FadeIn : ZoomIn.withInitialValues({ transform: [{ scale: 0.96 }] })).duration(motion.ui).easing(motion.easeOut)} style={{ width: "100%", maxWidth: 360 }}>
+        <Animated.View entering={reduced ? FadeIn.duration(motion.ui) : grow} style={{ width: "100%", maxWidth: 360 }}>
           <Pressable
             testID="dialog"
             accessible={false}
