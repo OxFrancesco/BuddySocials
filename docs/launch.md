@@ -117,9 +117,8 @@ account once the three variables below are set.
 
 **Website:** https://socials.buddytools.org
 
-**The submitted form is out of date.** It went in with "We don't rank or discover creators". The Ideas
-feature, added on 25 December 2026, looks up public TikTok posts through Context.dev, so that sentence is
-no longer true. Send TikTok the text above before the feature is turned on in production.
+The first form said "We don't rank or discover creators". The Ideas feature, added on 25 December 2026, looks
+up public TikTok posts through Context.dev, so the text above was sent as a correction on 27 December 2026.
 
 ### What to record
 
@@ -142,7 +141,6 @@ X, Facebook and YouTube have no source of public posts, so posts adapt ideas fro
 rules forbid scraped data (Developer Policies, III.E.6), so searching it needs the official API. Before turning
 Ideas on in production:
 
-- Correct the TikTok form as described above.
 - Show people who already use the app a notice that Ideas sends the text of their posts to AI models. The privacy
   policy promises a notice in the app before such a change.
 
