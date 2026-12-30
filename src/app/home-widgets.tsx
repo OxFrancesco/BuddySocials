@@ -14,11 +14,11 @@ type Name = (typeof HOME_WIDGETS)[number];
 /** The pictures Android's own widget picker shows, with the names from app.config. */
 const PICTURES: Record<Name, { label: string; source: ImageSourcePropType; ratio: number }> = {
   Views: { label: "Views", source: require("../../assets/widget-preview/views.png"), ratio: 664 / 378 },
-  Mix: { label: "Platform mix", source: require("../../assets/widget-preview/mix.png"), ratio: 664 / 378 },
+  Mix: { label: "Platform Mix", source: require("../../assets/widget-preview/mix.png"), ratio: 664 / 378 },
   Platforms: { label: "Platforms", source: require("../../assets/widget-preview/platforms.png"), ratio: 664 / 378 },
   Goals: { label: "Goals", source: require("../../assets/widget-preview/goals.png"), ratio: 664 / 378 },
   Inbox: { label: "Inbox", source: require("../../assets/widget-preview/inbox.png"), ratio: 664 / 378 },
-  LatestPost: { label: "Latest post", source: require("../../assets/widget-preview/latest-post.png"), ratio: 664 / 378 },
+  LatestPost: { label: "Latest Post", source: require("../../assets/widget-preview/latest-post.png"), ratio: 664 / 378 },
   Pulse: { label: "Pulse", source: require("../../assets/widget-preview/pulse.png"), ratio: 320 / 378 },
 };
 
@@ -31,12 +31,12 @@ export default function HomeWidgets() {
 
   const pin = (name: Name) =>
     void requestPinWidget({ widgetName: name }).then((shown) => {
-      if (!shown) ask("This launcher can't add widgets from apps", "Long-press the home screen instead.");
+      if (!shown) ask("Add from Home Screen", "Your home screen doesn't let apps add widgets. Long-press your home screen to add one instead.");
     });
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Bar title="Home screen widgets" back="back" backTestID="widgets-back" onBack={() => (router.canGoBack() ? router.back() : router.replace("/settings"))} />
+      <Bar title="Home Screen Widgets" back="back" backTestID="widgets-back" onBack={() => (router.canGoBack() ? router.back() : router.replace("/settings"))} />
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingTop: 4, paddingHorizontal: PAD, paddingBottom: insets.bottom + 24, flexDirection: "row", flexWrap: "wrap", columnGap: grid.gap, rowGap: 20 }}

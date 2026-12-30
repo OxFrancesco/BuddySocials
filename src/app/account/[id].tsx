@@ -58,7 +58,7 @@ export default function AccountSheet() {
   const signedOut = account.status === "reconnect";
   // The account goes, and the sheet with it. When it doesn't, the Accounts page says so.
   const failed = () => {
-    setNotice({ text: "That didn't go through. Try again.", error: true });
+    setNotice({ text: "Couldn't reach BuddySocials. Try again.", error: true });
     leave();
   };
   const signIn = (options: Parameters<typeof connect>[2]) => void connect(platform, "reconnect", options).then((close) => (close ? leave() : undefined));
@@ -74,7 +74,7 @@ export default function AccountSheet() {
       <View style={{ flexDirection: "row", gap: 14, paddingBottom: 14 }}>
         <PlatformLogo platform={platform} size={22} />
         <View style={{ flex: 1, gap: 1 }}>
-          <Strong size={17} accessibilityRole="header">{demo ? "Demo data" : account.handle}</Strong>
+          <Strong size={17} accessibilityRole="header">{demo ? "Demo Data" : account.handle}</Strong>
           {account.kind === "page" ? <Small>{PLATFORM_LABEL[platform]} Page</Small> : null}
           {account.followers ? (
             <Small>
@@ -86,23 +86,23 @@ export default function AccountSheet() {
         </View>
       </View>
       {demo ? (
-        <Row testID="remove-demo" icon="cross" danger label="Remove demo data" onPress={() => void removeDemo({}).catch(failed)} />
+        <Row testID="remove-demo" icon="cross" danger label="Remove Demo Data" onPress={() => void removeDemo({}).catch(failed)} />
       ) : (
         <>
           {signedOut && (account.kind === "page" ? pagesAvailable : available?.[platform]) ? (
-            <Row testID="account-sign-in" icon="open" label={busy ? "Opening" : "Sign in again"} disabled={busy !== null} onPress={() => signIn({ pages: account.kind === "page" })} />
+            <Row testID="account-sign-in" icon="open" label={busy ? "Opening" : "Sign In Again"} disabled={busy !== null} onPress={() => signIn({ pages: account.kind === "page" })} />
           ) : null}
           {account.publishOnly && dmaAvailable && !signedOut ? (
-            <Row testID="connect-linkedin-posts" icon="posts" label={busy ? "Opening" : "Sync posts"} disabled={busy !== null} onPress={() => signIn({ dma: true, accountId: account._id })} />
+            <Row testID="connect-linkedin-posts" icon="posts" label={busy ? "Opening" : "Sync Posts"} disabled={busy !== null} onPress={() => signIn({ dma: true, accountId: account._id })} />
           ) : null}
           {platform === "tiktok" && businessAvailable && !account.tiktokBusinessConnected && !signedOut ? (
-            <Row testID="connect-tiktok-business" icon="comment" label={busy ? "Opening" : "Add comments and insights"} disabled={busy !== null} onPress={() => signIn({ business: true, accountId: account._id })} />
+            <Row testID="connect-tiktok-business" icon="comment" label={busy ? "Opening" : "Add Comments and Insights"} disabled={busy !== null} onPress={() => signIn({ business: true, accountId: account._id })} />
           ) : null}
           <Row
             testID="account-sync"
             icon="sync"
-            label="Sync now"
-            note={account.lastSyncedAt ? <Small>updated <Num tone="meta">{relativeTime(account.lastSyncedAt, now)}</Num></Small> : undefined}
+            label="Sync Now"
+            note={account.lastSyncedAt ? <Small>Updated <Num tone="meta">{relativeTime(account.lastSyncedAt, now)}</Num></Small> : undefined}
             disabled={busy !== null}
             onPress={() => {
               setNotice(null);
@@ -114,7 +114,7 @@ export default function AccountSheet() {
             testID="account-remove"
             icon="cross"
             danger
-            label="Remove account"
+            label="Remove Account"
             disabled={busy !== null}
             onPress={() =>
               ask(`Remove ${account.handle}?`, undefined, [

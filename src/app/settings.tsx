@@ -28,22 +28,22 @@ export default function Settings() {
   // Its accounts show up on the Accounts page, which is also where they can be taken away again.
   const addDemo = () => {
     router.dismissTo("/accounts");
-    void loadDemo({}).catch(() => setNotice({ text: "That didn't go through. Try again.", error: true }));
+    void loadDemo({}).catch(() => setNotice({ text: "Couldn't reach BuddySocials. Try again.", error: true }));
   };
   const confirmDelete = () =>
     ask(
-      "Delete my account?",
-      "This deletes every connected account with its sign-in tokens and synced posts, stats and comments, plus your drafts, uploads, goals and layout. It can't be undone.",
+      "Delete All Your Data?",
+      "This deletes every connected account, its saved sign-ins, and all synced posts, stats, and comments. It also deletes your drafts, uploads, goals, and layout. You can't undo this.",
       [
-        { text: "Keep it", style: "cancel" },
+        { text: "Keep", style: "cancel" },
         {
-          text: "Delete everything",
+          text: "Delete Everything",
           style: "destructive",
           onPress: () => {
             router.dismissTo("/accounts");
             void deleteMyAccount({}).then(
-              () => setNotice({ text: "Deleting your data. Accounts, drafts and uploads disappear as it runs.", error: false }),
-              () => setNotice({ text: "That didn't go through. Try again.", error: true }),
+              () => setNotice({ text: "Deleting your data. Accounts, drafts, and uploads disappear while this runs.", error: false }),
+              () => setNotice({ text: "Couldn't reach BuddySocials. Try again.", error: true }),
             );
           },
         },
@@ -54,10 +54,10 @@ export default function Settings() {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Bar title="Settings" back="back" backTestID="settings-back" onBack={() => (router.canGoBack() ? router.back() : router.replace("/accounts"))} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: insets.bottom + 24 }}>
-        {android ? <Row first testID="open-home-widgets" label="Home screen widgets" opens onPress={() => router.push("/home-widgets")} /> : null}
-        {canFill ? <Row first={!android} testID="load-demo-accounts" label="Add demo data" onPress={addDemo} /> : null}
-        <Row first={!android && !canFill} testID="sign-out" label="Sign out" note={user?.primaryEmailAddress?.emailAddress} onPress={() => void clearHomeWidgets().then(() => signOut())} />
-        <Row testID="delete-account" danger label="Delete my account" onPress={confirmDelete} />
+        {android ? <Row first testID="open-home-widgets" label="Home Screen Widgets" opens onPress={() => router.push("/home-widgets")} /> : null}
+        {canFill ? <Row first={!android} testID="load-demo-accounts" label="Add Demo Data" onPress={addDemo} /> : null}
+        <Row first={!android && !canFill} testID="sign-out" label="Sign Out" note={user?.primaryEmailAddress?.emailAddress} onPress={() => void clearHomeWidgets().then(() => signOut())} />
+        <Row testID="delete-account" danger label="Delete All Data" onPress={confirmDelete} />
       </ScrollView>
     </View>
   );

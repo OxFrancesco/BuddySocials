@@ -69,7 +69,7 @@ export default function Accounts() {
 
         {accounts !== undefined && rows.length === 0 ? (
           <View style={{ height: 380 }}>
-            <EmptyPage>{canAdd ? <Button testID="connect-first" label="Connect an account" onPress={() => router.push("/add-account")} /> : null}</EmptyPage>
+            <EmptyPage>{canAdd ? <Button testID="connect-first" label="Connect Account" onPress={() => router.push("/add-account")} /> : null}</EmptyPage>
           </View>
         ) : null}
 
@@ -84,7 +84,7 @@ export default function Accounts() {
                   first
                   testID={`account-${platform}`}
                   leading={<PlatformLogo platform={platform} size={22} />}
-                  label={demo ? "Demo data" : account.handle}
+                  label={demo ? "Demo Data" : account.handle}
                   note={noteOf(account, now)}
                   opens={!signIn}
                   onPress={() => {
@@ -97,7 +97,7 @@ export default function Accounts() {
                 <Button
                   style={stacked ? { alignSelf: "flex-start", marginLeft: 36, marginBottom: 12 } : null}
                   testID={`reconnect-${platform}`}
-                  label={busy === platform ? "Opening" : "Sign in again"}
+                  label={busy === platform ? "Opening" : "Sign In Again"}
                   disabled={busy !== null}
                   onPress={() => void connect(platform, "reconnect", { pages: account.kind === "page" })}
                 />

@@ -20,7 +20,7 @@ type Filter = Platform | "all";
 type AccountRow = NonNullable<ReturnType<typeof useQuery<typeof api.accounts.list>>>[number];
 
 function limitationMessage(filter: Filter, accounts: readonly AccountRow[] | undefined): string | null {
-  // TikTok only shares comments with an account that added them ("Add comments and insights" in Accounts).
+  // TikTok only shares comments with an account that added them ("Add Comments and Insights" in its sheet on Accounts).
   const shares = (account: AccountRow) => account.platform !== "tiktok" || account.tiktokBusinessConnected;
   if (filter === "tiktok" && !accounts?.some((account) => account.platform === "tiktok" && shares(account))) return "TikTok comments aren't available here yet.";
   if (!accounts) return null;
