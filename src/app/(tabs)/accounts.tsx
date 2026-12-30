@@ -40,6 +40,9 @@ export default function Accounts() {
   const accounts = useQuery(api.accounts.list, {});
   const available = useQuery(api.connectStore.availability, {});
   const pagesAvailable = useQuery(api.connectStore.pagesAvailable, {}) === true;
+  // Only an account's sheet shows these. Asked for here, so its rows don't move just after it opens.
+  useQuery(api.connectStore.dmaAvailable, {});
+  useQuery(api.connectStore.tiktokBusinessAvailable, {});
   const { connect, busy } = useConnect();
   const notice = useNotice();
 

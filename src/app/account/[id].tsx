@@ -1,7 +1,7 @@
-import { useMutation, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef } from "react";
-import { View } from "react-native";
+import { ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import { compact, relativeTime } from "@shared/format";
@@ -21,6 +21,8 @@ export default function AccountSheet() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const c = useColors();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const { isAuthenticated } = useConvexAuth();
   const now = useNow();
   const accounts = useQuery(api.accounts.list, {});
   const available = useQuery(api.connectStore.availability, {});
@@ -32,18 +34,18 @@ export default function AccountSheet() {
   const removeDemo = useMutation(api.accounts.removeDemo);
   const { connect, busy } = useConnect();
 
-  // Goes back once: an action closes the sheet, and so does the account disappearing, here or on another device.
+  // Closes once: after an action, and when the account disappears, here or on another device.
   const left = useRef(false);
   const leave = useCallback(() => {
     if (left.current) return;
     left.current = true;
-    if (router.canGoBack()) router.back();
-    else router.replace("/accounts");
+    router.dismissTo("/accounts");
   }, []);
   useEffect(() => () => void (left.current = true), []);
 
   const account = accounts?.find((candidate) => candidate._id === id);
-  const gone = accounts !== undefined && account === undefined;
+  // Without a sign-in the list is empty for a moment. That isn't the account being gone.
+  const gone = isAuthenticated && accounts !== undefined && account === undefined;
   useEffect(() => {
     if (gone) leave();
   }, [gone, leave]);
@@ -59,10 +61,16 @@ export default function AccountSheet() {
     setNotice({ text: "That didn't go through. Try again.", error: true });
     leave();
   };
-  const signIn = (options: Parameters<typeof connect>[2]) => void connect(platform, "reconnect", options).then((finished) => (finished ? leave() : undefined));
+  const signIn = (options: Parameters<typeof connect>[2]) => void connect(platform, "reconnect", options).then((close) => (close ? leave() : undefined));
 
   return (
-    <View testID="account-sheet" style={{ backgroundColor: c.popover, paddingTop: 24, paddingHorizontal: PAD, paddingBottom: insets.bottom + 12 }}>
+    <ScrollView
+      testID="account-sheet"
+      showsVerticalScrollIndicator={false}
+      nestedScrollEnabled
+      style={{ flexGrow: 0, maxHeight: height - insets.top, backgroundColor: c.popover }}
+      contentContainerStyle={{ paddingTop: 24, paddingHorizontal: PAD, paddingBottom: insets.bottom + 12 }}
+    >
       <View style={{ flexDirection: "row", gap: 14, paddingBottom: 14 }}>
         <PlatformLogo platform={platform} size={22} />
         <View style={{ flex: 1, gap: 1 }}>
@@ -122,6 +130,6 @@ export default function AccountSheet() {
           />
         </>
       )}
-    </View>
+    </ScrollView>
   );
 }

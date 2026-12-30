@@ -38,8 +38,8 @@ export default function AddAccount() {
           accessibilityLabel={row.pages ? "Add a LinkedIn Page you administer" : `Add a ${row.label} account`}
           disabled={busy !== null}
           onPress={() => {
-            void connect(row.platform, "add", { pages: row.pages }).then((finished) => {
-              if (finished) router.back();
+            void connect(row.platform, "add", { pages: row.pages }).then((close) => {
+              if (close) router.back();
             });
           }}
           style={({ pressed }) => ({

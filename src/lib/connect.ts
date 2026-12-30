@@ -2,6 +2,7 @@ import { useAction, useQuery } from "convex/react";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import { useState, useSyncExternalStore } from "react";
+import { Platform as RNPlatform } from "react-native";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
@@ -58,7 +59,10 @@ export function useConnect() {
   const accounts = useQuery(api.accounts.list, {});
   const [busy, setBusy] = useState<Platform | null>(null);
 
-  /** Resolves false only when the person backed out of the sign-in. */
+  /**
+   * Resolves true when the sheet it was called from still has to close. Not when the person backed out, and not after a
+   * sign-in on Android: there the returning link also opens Accounts by itself, and going back once more would leave it.
+   */
   async function connect(
     platform: Platform,
     intent: "add" | "reconnect",
@@ -80,7 +84,7 @@ export function useConnect() {
       const result = await WebBrowser.openAuthSessionAsync(url, "buddysocials://accounts");
       if (result.type !== "success") return false;
       setNotice(noticeFor(Linking.parse(result.url).queryParams ?? {}, intent));
-      return true;
+      return RNPlatform.OS !== "android";
     } catch (cause) {
       setNotice({ text: errorText(cause), error: true });
       return true;
