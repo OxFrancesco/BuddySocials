@@ -107,6 +107,9 @@ function Routes({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="post/[id]" />
         <Stack.Screen name="widget/[id]" options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }} />
         <Stack.Screen name="add-account" options={{ ...sheet, sheetAllowedDetents: "fitToContents" }} />
+        <Stack.Screen name="account/[id]" options={{ ...sheet, sheetAllowedDetents: "fitToContents" }} />
+        <Stack.Screen name="settings" />
+        <Stack.Screen name="home-widgets" />
         <Stack.Screen name="add-widget" options={modal} />
         <Stack.Screen name="goal/[id]" options={modal} />
         <Stack.Screen name="draft/[id]" options={modal} />

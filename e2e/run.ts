@@ -1,7 +1,7 @@
 /**
  * End-to-end run on the connected Fold: sign in with Google, load demo data,
  * customise home (resize, configure, add, reorder), open a post, reply to a
- * comment, check accounts. Screenshots and a screen recording land in
+ * comment, check accounts and settings. Screenshots and a screen recording land in
  * e2e/artifacts. Usage: bun e2e/run.ts [--skip-sign-in]
  */
 import { ARTIFACTS, Recorder, adb, center, drag, dump, find, reveal, screenSize, screenshot, sleep, swipe, tap, tapRevealed, type, waitFor } from "./adb";
@@ -146,6 +146,23 @@ async function main() {
     await tap({ id: "tab-accounts" });
     await sleep(1500);
     await screenshot("18-accounts");
+    const account = await firstMatching(/^account-/);
+    await adb("shell", "input", "tap", String(account[0]), String(account[1]));
+    await waitFor({ id: "account-sheet" });
+    await sleep(800);
+    await screenshot("19-account");
+    await adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(800);
+    await tap({ id: "open-settings" });
+    await waitFor({ id: "sign-out" });
+    await sleep(800);
+    await screenshot("20-settings");
+    await tap({ id: "open-home-widgets" });
+    await waitFor({ id: "pin-Views" });
+    await sleep(800);
+    await screenshot("21-home-widgets");
+    await tap({ id: "widgets-back" });
+    await tap({ id: "settings-back" });
 
     await tap({ id: "tab-index" });
     await sleep(1500);

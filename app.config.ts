@@ -1,5 +1,7 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
-import { withAndroidColorsNight, type ConfigPlugin } from "expo/config-plugins";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { AndroidConfig, withAndroidColorsNight, withAndroidManifest, withDangerousMod, type ConfigPlugin } from "expo/config-plugins";
 import type { WithAndroidWidgetsParams } from "react-native-android-widget";
 
 type HomeWidget = WithAndroidWidgetsParams["widgets"][number];
@@ -34,6 +36,30 @@ const withDarkWindow: ConfigPlugin = (config) =>
     mod.modResults.resources.color = [...kept, { $: { name: "activityBackground" }, _: GRAPHITE }];
     return mod;
   });
+
+/**
+ * React Native only listens for Android's new back signal on Android 16 and up. Asking for it on 13 to 15 as well makes
+ * the back button leave the app from every page, so those keep the old one.
+ */
+const withBackByVersion: ConfigPlugin = (config) =>
+  withDangerousMod(
+    withAndroidManifest(config, (mod) => {
+      const application = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
+      application.$["android:enableOnBackInvokedCallback"] = "@bool/predictive_back" as never;
+      return mod;
+    }),
+    [
+      "android",
+      (mod) => {
+        for (const [folder, on] of [["values", false], ["values-v36", true]] as const) {
+          const path = join(mod.modRequest.platformProjectRoot, "app/src/main/res", folder);
+          mkdirSync(path, { recursive: true });
+          writeFileSync(join(path, "predictive_back.xml"), `<resources>\n  <bool name="predictive_back">${on}</bool>\n</resources>\n`);
+        }
+        return mod;
+      },
+    ],
+  );
 
 const homeWidgets: WithAndroidWidgetsParams = {
   fonts: FONTS,
@@ -109,6 +135,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     ["react-native-android-widget", homeWidgets],
     withDarkWindow as unknown as string,
+    withBackByVersion as unknown as string,
   ],
   experiments: { typedRoutes: true },
 });
