@@ -7,6 +7,7 @@ import { api } from "../../convex/_generated/api";
 import { PLATFORMS } from "@shared/platforms";
 import { clearHomeWidgets } from "@/home-widgets/sync";
 import { setNotice } from "@/lib/connect";
+import { syncErrorText } from "@/lib/sync";
 import { Bar } from "@/ui/bar";
 import { ask } from "@/ui/dialog";
 import { Row } from "@/ui/row";
@@ -28,7 +29,7 @@ export default function Settings() {
   // Its accounts show up on the Accounts page, which is also where they can be taken away again.
   const addDemo = () => {
     router.dismissTo("/accounts");
-    void loadDemo({}).catch(() => setNotice({ text: "Couldn't reach BuddySocials. Try again.", error: true }));
+    void loadDemo({}).catch((cause) => setNotice({ text: syncErrorText(cause, "That didn't go through. Try again."), error: true }));
   };
   const confirmDelete = () =>
     ask(
@@ -43,7 +44,7 @@ export default function Settings() {
             router.dismissTo("/accounts");
             void deleteMyAccount({}).then(
               () => setNotice({ text: "Deleting your data. Accounts, drafts, and uploads disappear while this runs.", error: false }),
-              () => setNotice({ text: "Couldn't reach BuddySocials. Try again.", error: true }),
+              () => setNotice({ text: "That didn't go through. Try again.", error: true }),
             );
           },
         },

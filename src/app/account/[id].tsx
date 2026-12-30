@@ -58,7 +58,7 @@ export default function AccountSheet() {
   const signedOut = account.status === "reconnect";
   // The account goes, and the sheet with it. When it doesn't, the Accounts page says so.
   const failed = () => {
-    setNotice({ text: "Couldn't reach BuddySocials. Try again.", error: true });
+    setNotice({ text: "That didn't go through. Try again.", error: true });
     leave();
   };
   const signIn = (options: Parameters<typeof connect>[2]) => void connect(platform, "reconnect", options).then((close) => (close ? leave() : undefined));
