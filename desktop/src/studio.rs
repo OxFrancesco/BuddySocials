@@ -1032,7 +1032,7 @@ fn editor_pane(s: &App) -> El {
             let (note, alert) = match state {
                 Some("published") => (
                     match platform {
-                        "youtube" => format!("Uploaded to YouTube ({})", edit.youtube_visibility),
+                        "youtube" => format!("Uploaded to YouTube ({})", target["youtubeVisibility"].as_str().unwrap_or(&edit.youtube_visibility)),
                         "tiktok" => "Sent to your TikTok inbox".into(),
                         _ => "Published".into(),
                     },
