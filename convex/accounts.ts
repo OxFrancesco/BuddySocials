@@ -110,13 +110,14 @@ export const purgeDemo = internalMutation({
   },
 });
 
-/** Brings a post that just went out into Published. A sync that is already running finds it too, or the next one does. */
+/** Brings a post that just went out into Published. A sync already running may have read the list before, so this tries once more after it. */
 export const syncAfterPost = internalMutation({
-  args: { accountId: v.id("accounts") },
+  args: { accountId: v.id("accounts"), last: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const account = await ctx.db.get("accounts", args.accountId);
     if (account === null || account.status === "reconnect") return;
-    await claimSync(ctx, account, false);
+    const started = await claimSync(ctx, account, false);
+    if (!started && !args.last) await ctx.scheduler.runAfter(90_000, internal.accounts.syncAfterPost, { accountId: account._id, last: true });
   },
 });
 

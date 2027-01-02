@@ -1,4 +1,4 @@
-import { useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
@@ -10,11 +10,13 @@ import { compact, durationLabel, grouped, relativeTime } from "@shared/format";
 import { NATIVE_POST_METRICS } from "@shared/metrics";
 import { PLATFORM_LABEL } from "@shared/platforms";
 import { useNow, useWide } from "@/lib/hooks";
+import { syncErrorText } from "@/lib/sync";
 import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
 import { Byline } from "@/ui/byline";
 import { ArchChart, type Span } from "@/ui/chart";
 import { CommentRow, ReplyBar, useReplies } from "@/ui/comments";
+import { ask } from "@/ui/dialog";
 import { PostPicture, arch } from "@/ui/picture";
 import { Body, Display, Num, Small, Strong } from "@/ui/text";
 import { PAD, useColors } from "@/theme";
@@ -74,6 +76,9 @@ export default function PostScreen() {
   const post = useQuery(api.dashboard.post, { postId: id });
   const comments = useQuery(api.comments.forPost, { postId: id });
   const accounts = useQuery(api.accounts.list, {});
+  const drafts = useQuery(api.drafts.list, post?.platform === "youtube" ? {} : "skip");
+  const updateYouTubePost = useAction(api.publish.updateYouTubePost);
+  const [visibility, setVisibility] = useState<"waiting" | "changing" | "public">("waiting");
   const replies = useReplies();
   const [selectedId, setSelectedId] = useState<Id<"comments"> | null>(null);
 
@@ -93,6 +98,21 @@ export default function PostScreen() {
   const metrics = NATIVE_POST_METRICS[post.platform]
     .map((metric) => ({ ...metric, value: post.native[metric.name] }))
     .filter((metric): metric is typeof metric & { value: number } => typeof metric.value === "number" && metric.value > 0);
+  // A video sent from here starts unlisted unless its draft said otherwise, and its draft is no longer in Drafts.
+  const hidden = drafts
+    ?.filter((draft) => draft.youtubeVisibility !== "public")
+    .flatMap((draft) => draft.targets)
+    .find((target) => target.accountId === post.accountId && target.platformPostId !== null && post.permalink?.includes(target.platformPostId));
+  const makePublic = (videoId: string) => {
+    setVisibility("changing");
+    void updateYouTubePost({ accountId: post.accountId, videoId, visibility: "public" }).then(
+      () => setVisibility("public"),
+      (cause) => {
+        setVisibility("waiting");
+        ask(syncErrorText(cause, "Couldn't update YouTube visibility."));
+      },
+    );
+  };
   const selected = comments?.find((comment) => comment._id === selectedId) ?? null;
   const close = () => setSelectedId(null);
 
@@ -190,6 +210,9 @@ export default function PostScreen() {
               {post.title ?? post.text ?? "Untitled"}
             </Display>
             <Byline platform={post.platform} accountId={post.accountId} age={relativeTime(post.publishedAt, now)} updated={relativeTime(post.lastSyncedAt, now)} />
+            {hidden?.platformPostId && visibility !== "public" ? (
+              <Button testID="post-make-public" label="Make Public" disabled={visibility === "changing"} style={{ alignSelf: "flex-start" }} onPress={() => makePublic(hidden.platformPostId!)} />
+            ) : null}
           </View>
         </View>
         {wide ? (

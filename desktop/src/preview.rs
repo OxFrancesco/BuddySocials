@@ -514,6 +514,11 @@ fn group(s: &App, draft: &Json) -> El {
         .child(meta)
 }
 
+/// Out on every account it was meant for. Mirrors `isOut` in shared/drafts.ts.
+pub fn is_out(draft: &Json) -> bool {
+    draft["status"] == "published" && draft["targets"].as_array().into_iter().flatten().all(|target| target["state"] == "published")
+}
+
 /// Every draft that still has somewhere to go. What went out everywhere is under Published.
 pub fn gallery(s: &App, drafts: &[&Json]) -> El {
     let mut groups = row().px(24.0).gap(16.0).flex_wrap().items_start();

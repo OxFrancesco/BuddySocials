@@ -263,9 +263,10 @@ export const deliver = internalAction({
           ...(outcome.url ? { permalink: outcome.url } : {}),
           ...youtubeLink,
         });
-        // Personal LinkedIn tokens are publish-only unless r_member_social is granted; record the post locally so it appears in Posts immediately.
-        if (account.platform === "linkedin") {
-          const postText = textForPlatform(draft.text, "linkedin", draft.platformText).trim();
+        // Personal LinkedIn tokens are publish-only unless r_member_social is granted, and every X read costs money. Record the
+        // post locally, so it appears in Posts immediately.
+        if (account.platform === "linkedin" || account.platform === "x") {
+          const postText = textForPlatform(draft.text, account.platform, draft.platformText).trim();
           const firstLine = postText.split("\n").find((line) => line.trim().length > 0)?.trim().slice(0, 140);
           const now = Date.now();
           await ctx.runMutation(internal.ingest.posts, {
@@ -278,7 +279,7 @@ export const deliver = internalAction({
                 kind: draft.media[0]?.kind ?? "post",
                 ...(firstLine ? { title: firstLine } : {}),
                 ...(postText ? { text: postText } : {}),
-                permalink: outcome.url ?? `https://www.linkedin.com/feed/update/${outcome.post.postId}/`,
+                permalink: outcome.url ?? (account.platform === "x" ? `https://x.com/i/status/${outcome.post.postId}` : `https://www.linkedin.com/feed/update/${outcome.post.postId}/`),
                 publishedAt: now,
                 counters: {},
                 native: {},
@@ -355,6 +356,7 @@ export const updateYouTube = internalAction({
       const loaded = await load(ctx, accountId);
       if (loaded === null || loaded.credential === null || loaded.account.platform !== "youtube") throw new Error("Sign in to YouTube again.");
       await updateYouTubeVideo(videoId, change, loaded.credential.accessToken);
+      if (change.visibility) await ctx.runMutation(internal.drafts.recordVisibility, { accountId, videoId, visibility: change.visibility });
       return null;
     } catch (error) {
       console.error("update youtube", videoId, String(error));
@@ -381,6 +383,7 @@ export const updateYouTubePost = action({
     if (loaded.credential === null) throw new Error("Sign in to YouTube again.");
     await enforceRateLimit(ctx, "youtubeUpdate", owner);
     await updateYouTubeVideo(videoId, change, loaded.credential.accessToken);
+    if (change.visibility) await ctx.runMutation(internal.drafts.recordVisibility, { accountId, videoId, visibility: change.visibility });
     return null;
   },
 });

@@ -2,7 +2,6 @@ import * as Haptics from "expo-haptics";
 import { useRef } from "react";
 import { Pressable, View } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import { useReducedMotion } from "react-native-reanimated";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
 import { useColors } from "@/theme";
@@ -53,7 +52,6 @@ function Action({ label, icon, color, ink, onPress, testID }: { label: string; i
 /** A draft in the list. Tap it to edit; swipe it left to edit or delete it. */
 export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit: () => void; onDelete: () => void }) {
   const c = useColors();
-  const reduced = useReducedMotion();
   const swipe = useRef<SwipeableMethods>(null);
   // What is on its way to a platform can't be called back.
   const canDelete = draft.status !== "publishing";
@@ -76,7 +74,6 @@ export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit
       overshootRight={false}
       rightThreshold={ACTION / 2}
       dragOffsetFromRight={-12}
-      animationOptions={reduced ? { duration: 0 } : undefined}
       containerStyle={{ flexGrow: 1 }}
       childrenContainerStyle={{ flexGrow: 1, backgroundColor: c.bg }}
       onSwipeableWillOpen={() => {
@@ -88,7 +85,8 @@ export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit
         if (opened === swipe.current) opened = null;
       }}
       renderRightActions={() => (
-        <View style={{ flexDirection: "row" }}>
+        // Always there behind the row, where a screen reader would find them. It gets Delete as an action on the row itself.
+        <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{ flexDirection: "row" }}>
           <Action testID={`draft-edit-${draft._id}`} label="Edit" icon="pencil" color={c.secondary} ink={c.fg} onPress={() => act(onEdit)} />
           {canDelete ? <Action testID={`draft-delete-${draft._id}`} label="Delete" icon="bin" color={c.danger} ink={c.onDanger} onPress={() => act(onDelete)} /> : null}
         </View>

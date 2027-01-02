@@ -55,7 +55,7 @@ type Status = "draft" | "scheduled" | "publishing" | "published" | "partial" | "
 const STALLED_MS = 15 * 60_000;
 const STALLED = "Publishing stopped part way. Check the platform, then publish again.";
 
-/** LinkedIn posts are stored as they go out, TikTok's wait in the person's TikTok inbox, and every X read costs money. */
+/** LinkedIn and X posts are stored as they go out, and TikTok's wait in the person's TikTok inbox. */
 const SYNCED_AFTER_POST: readonly string[] = ["youtube", "instagram", "facebook"];
 const SYNC_AFTER_POST_MS = 15_000;
 
@@ -66,13 +66,14 @@ function settled(delivery: Doc<"draftDeliveries">, now: number): { state: Doc<"d
   return { state: delivery.state, error: delivery.error ?? null };
 }
 
-function statusOf(targets: number, deliveries: Doc<"draftDeliveries">[], scheduledFor: number | undefined, now: number): Status {
+/** `waiting` counts the accounts still connected that the draft is meant for and hasn't reached. */
+function statusOf(waiting: number, deliveries: Doc<"draftDeliveries">[], scheduledFor: number | undefined, now: number): Status {
   if (deliveries.length === 0) return scheduledFor !== undefined ? "scheduled" : "draft";
   const states = deliveries.map((delivery) => settled(delivery, now).state);
   if (states.some((state) => state === "queued" || state === "sending")) return "publishing";
   const published = states.filter((state) => state === "published").length;
   if (published === 0) return scheduledFor !== undefined ? "scheduled" : "failed";
-  return published >= targets ? "published" : "partial";
+  return waiting === 0 ? "published" : "partial";
 }
 
 async function hydrateDraft(ctx: QueryCtx, draft: Doc<"drafts">, accounts: Doc<"accounts">[], now: number) {
@@ -114,12 +115,16 @@ async function hydrateDraft(ctx: QueryCtx, draft: Doc<"drafts">, accounts: Doc<"
     ),
     cover: draft.cover ? { storageId: draft.cover.storageId, url: await fileUrl(ctx, draft.cover.storageId) } : null,
     targets,
-    status: statusOf(targets.length, deliveries, draft.scheduledFor, now),
+    status: statusOf(targets.filter((target) => target.state !== "published").length, deliveries, draft.scheduledFor, now),
     scheduledFor: draft.scheduledFor ?? null,
     claudeSessionId: draft.claudeSessionId ?? null,
     updatedAt: draft.updatedAt,
   };
 }
+
+/** How many drafts are looked at, and how many of those that went out everywhere are kept. Sent ones never push out a waiting one. */
+const LISTED = 200;
+const LISTED_SENT = 60;
 
 /** The owner's drafts, newest first, each with where it goes and what happened there. */
 async function listFor(ctx: QueryCtx, owner: string) {
@@ -127,13 +132,15 @@ async function listFor(ctx: QueryCtx, owner: string) {
     .query("drafts")
     .withIndex("by_owner_and_updatedAt", (q) => q.eq("owner", owner))
     .order("desc")
-    .take(100);
+    .take(LISTED);
   const accounts = await ctx.db
     .query("accounts")
     .withIndex("by_owner", (q) => q.eq("owner", owner))
     .take(20);
   const now = Date.now();
-  return await Promise.all(drafts.map((draft) => hydrateDraft(ctx, draft, accounts, now)));
+  const all = await Promise.all(drafts.map((draft) => hydrateDraft(ctx, draft, accounts, now)));
+  let sent = 0;
+  return all.filter((draft) => draft.status !== "published" || ++sent <= LISTED_SENT);
 }
 
 function normalizePlatformText(input: Record<string, string> | null | undefined): Record<string, string> | undefined {
@@ -288,11 +295,15 @@ export async function saveFor(
 async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">) {
   const draft = await ctx.db.get("drafts", draftId);
   if (draft === null || draft.owner !== owner) return;
-  await cancelJob(ctx, draft.scheduledJobId);
   const deliveries = await ctx.db
     .query("draftDeliveries")
     .withIndex("by_draft", (q) => q.eq("draftId", draftId))
     .take(40);
+  // Its files are on their way to a platform, and the post may go out anyway.
+  if (deliveries.some((delivery) => ["queued", "sending"].includes(settled(delivery, Date.now()).state))) {
+    throw new Error("This draft is being published. Wait for it to finish.");
+  }
+  await cancelJob(ctx, draft.scheduledJobId);
   for (const delivery of deliveries) await ctx.db.delete("draftDeliveries", delivery._id);
   for (const item of draft.media) await discard(ctx, item.storageId);
   if (draft.cover) await discard(ctx, draft.cover.storageId);
@@ -547,6 +558,30 @@ export const recordDelivery = internalMutation({
     // The apps drop a sent draft from Drafts, so its post has to show up under Published soon, not at the next hourly sync.
     if (fields.state === "published" && delivery.state !== "published" && SYNCED_AFTER_POST.includes(delivery.platform)) {
       await ctx.scheduler.runAfter(SYNC_AFTER_POST_MS, internal.accounts.syncAfterPost, { accountId: delivery.accountId });
+    }
+  },
+});
+
+/** Keeps a draft's visibility in step with its YouTube video, so "Make Public" goes away once it is. */
+export const recordVisibility = internalMutation({
+  args: { accountId: v.id("accounts"), videoId: v.string(), visibility: youtubeVisibilityValidator },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get("accounts", args.accountId);
+    if (account === null) return;
+    const drafts = await ctx.db
+      .query("drafts")
+      .withIndex("by_owner_and_updatedAt", (q) => q.eq("owner", account.owner))
+      .order("desc")
+      .take(LISTED);
+    for (const draft of drafts) {
+      if (!draft.accountIds.includes(args.accountId)) continue;
+      const deliveries = await ctx.db
+        .query("draftDeliveries")
+        .withIndex("by_draft", (q) => q.eq("draftId", draft._id))
+        .take(40);
+      if (!deliveries.some((delivery) => delivery.accountId === args.accountId && delivery.platformPostId === args.videoId)) continue;
+      await ctx.db.patch("drafts", draft._id, { youtubeVisibility: args.visibility });
+      return;
     }
   },
 });

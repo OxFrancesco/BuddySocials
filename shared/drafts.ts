@@ -147,6 +147,10 @@ function videoOnlyIssues(platform: Platform, media: readonly DraftMediaInfo[]): 
   return [`${label} takes one video on its own, without images or other attachments.`];
 }
 
+/** Out on every account it was meant for, so it is a post and no longer a draft. */
+export const isOut = (draft: { status: string; targets: readonly { state: string | null }[] }) =>
+  draft.status === "published" && draft.targets.every((target) => target.state === "published");
+
 /** What stops an account from posting anything at all. Empty means it can post. */
 export function accountIssues(account: AccountForPosting, { permissions = true }: { permissions?: boolean } = {}): string[] {
   const label = PLATFORM_LABEL[account.platform];

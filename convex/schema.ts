@@ -16,7 +16,7 @@ export default defineSchema({
   accounts: defineTable({
     owner: v.string(),
     platform: platformValidator,
-    /** Always "direct". "demo" is what older versions wrote, and goes once accounts:purgeDemo has run everywhere. */
+    /** Always "direct". "demo" is what older versions wrote, and goes once accounts:purgeDemo has run everywhere. Keep `source` itself: installed desktop apps read it. */
     source: v.union(v.literal("demo"), v.literal("direct")),
     platformAccountId: v.string(),
     handle: v.string(),

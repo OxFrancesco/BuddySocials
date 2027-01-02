@@ -727,7 +727,7 @@ fn sidebar(s: &App) -> El {
     let waiting_drafts = s
         .query("drafts:list", json!({}))
         .and_then(Json::as_array)
-        .map(|drafts| drafts.iter().filter(|d| d["status"] != "published").count())
+        .map(|drafts| drafts.iter().filter(|d| !preview::is_out(d)).count())
         .unwrap_or(0);
     let mut nav = col().key("nav").w(184.0).h_full();
     for tab in Tab::ALL {

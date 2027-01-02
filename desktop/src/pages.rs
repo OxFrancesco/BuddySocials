@@ -69,7 +69,7 @@ fn drafts(s: &App) -> El {
         })
         .accepts_extensions(&media::EXTENSIONS);
     let Some(drafts) = s.query("drafts:list", json!({})).and_then(Json::as_array) else { return ui::page("drafts", Some(bar), content) };
-    let drafts: Vec<&Json> = drafts.iter().filter(|draft| draft["status"] != "published").collect();
+    let drafts: Vec<&Json> = drafts.iter().filter(|draft| !preview::is_out(draft)).collect();
     if drafts.is_empty() {
         content = content.child(
             col()
@@ -160,10 +160,36 @@ pub fn posts(s: &App) -> El {
                         .child(text(title).font(theme::mono(14.0)).color(theme::FG).truncate())
                         .child(text(meta.to_uppercase()).font(theme::label(10.0)).color(theme::DIM)),
                 )
+                .children(hidden_video(s, post).map(|(account, video)| {
+                    ui::button(format!("yt-public-{video}"), "Make public", ui::Kind::Outline).on_press(move |s: &mut App| {
+                        s.send(Cmd::Action {
+                            name: "publish:updateYouTubePost",
+                            args: json!({ "accountId": account, "videoId": video, "visibility": "public" }),
+                            success: Some("YouTube video is now public.".into()),
+                        });
+                    })
+                }))
                 .child(stats),
         );
     }
     ui::page("posts", Some(bar), list)
+}
+
+/// The account and video of a post that went to YouTube from here and isn't public yet.
+fn hidden_video(s: &App, post: &Json) -> Option<(String, String)> {
+    if post["platform"] != "youtube" {
+        return None;
+    }
+    let link = post["permalink"].as_str()?;
+    s.query("drafts:list", json!({}))?
+        .as_array()?
+        .iter()
+        .filter(|draft| draft["youtubeVisibility"] != "public")
+        .flat_map(|draft| draft["targets"].as_array().into_iter().flatten())
+        .filter(|target| target["accountId"] == post["accountId"])
+        .filter_map(|target| target["platformPostId"].as_str())
+        .find(|video| link.contains(video))
+        .map(|video| (post["accountId"].as_str().unwrap_or("").to_string(), video.to_string()))
 }
 
 fn inbox_limitation(s: &App) -> Option<String> {

@@ -4,8 +4,10 @@ import { useMemo, useState } from "react";
 import { FlatList, View } from "react-native";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { isOut } from "@shared/drafts";
 import type { Platform } from "@shared/platforms";
 import { useGround, useNow, useWide } from "@/lib/hooks";
+import { syncErrorText } from "@/lib/sync";
 import { Bar } from "@/ui/bar";
 import { AddButton, Button } from "@/ui/button";
 import { Chips, PlatformFilter } from "@/ui/chips";
@@ -35,7 +37,7 @@ export default function Posts() {
   );
   const saved = useQuery(api.drafts.list, {});
   // Once a draft is out on every account it is a post, and the Published list has it.
-  const drafts = useMemo(() => saved?.filter((draft) => draft.status !== "published"), [saved]);
+  const drafts = useMemo(() => saved?.filter((draft) => !isOut(draft)), [saved]);
   const remove = useMutation(api.drafts.remove);
   const accounts = useQuery(api.accounts.list, {});
   const ideas = useQuery(api.agent.available, {}) === true;
@@ -44,7 +46,7 @@ export default function Posts() {
   const deleteDraft = (draftId: Id<"drafts">) =>
     ask("Delete this draft?", undefined, [
       { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => void remove({ draftId }).catch(() => ask("That didn't go through. Try again.")) },
+      { text: "Delete", style: "destructive", onPress: () => void remove({ draftId }).catch((cause) => ask(syncErrorText(cause, "That didn't go through. Try again."))) },
     ]);
   const noDrafts = view === "drafts" && drafts !== undefined && drafts.length === 0;
   const columns = wide ? { columnGap: 20 } : undefined;

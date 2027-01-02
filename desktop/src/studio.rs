@@ -455,7 +455,7 @@ fn top_bar(s: &App) -> El {
     let open_id = s.draft.as_ref().and_then(|d| d.id.as_deref());
     let mut switcher = row().gap(2.0).center_y().grow(1.0).min_w(0.0);
     switcher = switcher.child(link("studio-new-draft", "+ New", false).on_press(new_draft));
-    let open: Vec<&Json> = drafts.iter().filter(|d| d["status"] != "published").collect();
+    let open: Vec<&Json> = drafts.iter().filter(|d| !preview::is_out(d)).collect();
     for draft in open.iter().take(3) {
         let id = draft["_id"].as_str().unwrap_or("").to_string();
         let heading = draft["title"]
