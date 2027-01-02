@@ -180,8 +180,7 @@ fn hidden_video(s: &App, post: &Json) -> Option<(String, String)> {
     s.query("drafts:list", json!({}))?
         .as_array()?
         .iter()
-        .filter(|draft| draft["youtubeVisibility"] != "public")
-        .flat_map(|draft| draft["targets"].as_array().into_iter().flatten())
+        .flat_map(|draft| draft["targets"].as_array().into_iter().flatten().filter(|target| preview::is_hidden_video(target, draft["youtubeVisibility"].as_str().unwrap_or("unlisted"))))
         .filter(|target| target["accountId"] == post["accountId"])
         .filter_map(|target| target["platformPostId"].as_str())
         .find(|video| link.contains(video))

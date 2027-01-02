@@ -1057,7 +1057,7 @@ fn editor_pane(s: &App) -> El {
                     }
                 }));
             }
-            if state == Some("published") && platform == "youtube" && edit.youtube_visibility != "public" {
+            if preview::is_hidden_video(target, &edit.youtube_visibility) {
                 if let Some(video_id) = target["platformPostId"].as_str().map(str::to_string) {
                     let yt_acct = acct_id.clone();
                     line = line.child(ui::button(format!("yt-public-{acct_id}"), "Make public", ui::Kind::Outline).on_press(move |s: &mut App| {

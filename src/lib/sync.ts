@@ -18,14 +18,13 @@ export function isAccountSyncing(account: { status: string; syncStartedAt: numbe
   return account.status === "syncing" && account.syncStartedAt !== null && now - account.syncStartedAt < SYNC_VISIBLE_MS;
 }
 
+/** What the server said, for the person, or `fallback` when it only said that something failed. Production never says more. */
 export function syncErrorText(cause: unknown, fallback = "Sync didn't start. Try again."): string {
   if (!(cause instanceof Error)) return fallback;
-  const line = cause.message
-    .split("\n")[0]!
-    .replace(/^\[CONVEX[^\]]*\]\s*/, "")
-    .replace(/^.*Uncaught Error:\s*/, "")
-    .trim();
-  return line || fallback;
+  const said = /Uncaught (?:Convex)?Error: ([^\n]+)/.exec(cause.message)?.[1]?.trim();
+  if (said) return said;
+  const line = cause.message.split("\n")[0]!.trim();
+  return !line || /^\[CONVEX|\[Request ID|Server Error/.test(line) ? fallback : line;
 }
 
 /** True while any account is being synced. */

@@ -19,6 +19,7 @@ import {
   YOUTUBE_TITLE_LIMIT,
   YOUTUBE_VISIBILITIES,
   YOUTUBE_VISIBILITY,
+  isHiddenVideo,
   postingIssues,
   textForPlatform,
   youtubeTitle,
@@ -369,8 +370,8 @@ export default function DraftEditor() {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          void remove({ draftId });
-          router.back();
+          // It stays open when the server refuses, such as when its scheduled time came while this was being asked.
+          void remove({ draftId }).then(() => router.back(), (cause) => setError(sentence(cause, "Couldn't delete the draft. Try again.")));
         },
       },
     ]);
@@ -804,7 +805,7 @@ export default function DraftEditor() {
                   </Body>
                 ) : null}
               </View>
-              {target.state === "published" && target.platform === "youtube" && target.platformPostId && youtubeVisibility !== "public" ? (
+              {isHiddenVideo(target, { youtubeVisibility }) ? (
                 <Button label="Make public" disabled={busy} onPress={() => void makeYouTubePublic(target.accountId, target.platformPostId!)} />
               ) : null}
               {target.state === "published" && target.permalink ? (

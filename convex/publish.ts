@@ -254,7 +254,9 @@ export const deliver = internalAction({
       }
       if (outcome === undefined) throw new Error("The platform gave no answer. Check the account before trying again.");
       const youtubeId = account.platform === "youtube" ? (outcome.state === "published" ? outcome.post.postId : outcome.delivery?.deliveryId) : undefined;
-      const youtubeLink = youtubeId ? { platformPostId: youtubeId, permalink: `https://youtu.be/${youtubeId}` } : {};
+      const youtubeLink = youtubeId
+        ? { platformPostId: youtubeId, permalink: `https://youtu.be/${youtubeId}`, youtubeVisibility: draft.youtubeVisibility ?? YOUTUBE_VISIBILITY }
+        : {};
       if (outcome.state === "published") {
         await ctx.runMutation(internal.drafts.recordDelivery, {
           deliveryId: delivery._id,
@@ -269,23 +271,28 @@ export const deliver = internalAction({
           const postText = textForPlatform(draft.text, account.platform, draft.platformText).trim();
           const firstLine = postText.split("\n").find((line) => line.trim().length > 0)?.trim().slice(0, 140);
           const now = Date.now();
-          await ctx.runMutation(internal.ingest.posts, {
-            accountId: account._id,
-            takenAt: now,
-            deltaDaily: false,
-            posts: [
-              {
-                platformPostId: outcome.post.postId,
-                kind: draft.media[0]?.kind ?? "post",
-                ...(firstLine ? { title: firstLine } : {}),
-                ...(postText ? { text: postText } : {}),
-                permalink: outcome.url ?? (account.platform === "x" ? `https://x.com/i/status/${outcome.post.postId}` : `https://www.linkedin.com/feed/update/${outcome.post.postId}/`),
-                publishedAt: now,
-                counters: {},
-                native: {},
-              },
-            ],
-          });
+          // The post is out. If storing it fails, the next sync finds it, and the draft must not look failed.
+          try {
+            await ctx.runMutation(internal.ingest.posts, {
+              accountId: account._id,
+              takenAt: now,
+              deltaDaily: false,
+              posts: [
+                {
+                  platformPostId: outcome.post.postId,
+                  kind: draft.media[0]?.kind ?? "post",
+                  ...(firstLine ? { title: firstLine } : {}),
+                  ...(postText ? { text: postText } : {}),
+                  permalink: outcome.url ?? (account.platform === "x" ? `https://x.com/i/status/${outcome.post.postId}` : `https://www.linkedin.com/feed/update/${outcome.post.postId}/`),
+                  publishedAt: now,
+                  counters: {},
+                  native: {},
+                },
+              ],
+            });
+          } catch (error) {
+            console.error("store published post", delivery.platform, String(error));
+          }
         }
       } else if (outcome.state === "processing" && account.platform === "instagram") {
         // Nothing is posted until Instagram finishes, and the half-made post expires unpublished.
