@@ -10,7 +10,7 @@ import type { ActionCtx, MutationCtx } from "../_generated/server";
 const rateLimiter = new RateLimiter(components.rateLimiter, {
   /** Queuing a draft to platforms, now or on a schedule. */
   publish: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
-  /** Manual "Sync now" and loading demo accounts; each starts platform reads. */
+  /** Manual "Sync now"; each starts platform reads. */
   sync: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
   /** Automatic sync on app open, foreground resume, and foreground heartbeat. */
   syncOnOpen: { kind: "token bucket", rate: 60, period: HOUR, capacity: 15 },

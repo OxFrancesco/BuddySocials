@@ -70,7 +70,6 @@ export function mediaKindOf(mimeType: string): DraftMediaKind | null {
 
 type AccountForPosting = {
   platform: Platform;
-  source: "demo" | "direct";
   status: string;
   scopes?: readonly string[];
 };
@@ -151,7 +150,6 @@ function videoOnlyIssues(platform: Platform, media: readonly DraftMediaInfo[]): 
 /** What stops an account from posting anything at all. Empty means it can post. */
 export function accountIssues(account: AccountForPosting, { permissions = true }: { permissions?: boolean } = {}): string[] {
   const label = PLATFORM_LABEL[account.platform];
-  if (account.source === "demo") return ["Demo accounts can't post."];
   if (!CAN_POST.includes(account.platform)) return [`Posting to ${label} isn't available yet.`];
   if (account.status === "reconnect") return [`Sign in to ${label} again.`];
   // Accounts connected before posting was added only allowed reading, so they need one more sign-in.

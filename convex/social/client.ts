@@ -12,7 +12,6 @@ import { tiktok } from "@opencoredev/social-sdk/tiktok";
 import { x } from "@opencoredev/social-sdk/x";
 import { youtube } from "@opencoredev/social-sdk/youtube";
 import type { Doc } from "../_generated/dataModel";
-import { demoAdapter } from "./demo";
 import { facebookAdapter } from "./facebook";
 
 export type PlatformCredential = {
@@ -44,7 +43,6 @@ export function adapterFor(
   credential: PlatformCredential | null,
   { reelCoverUrl }: { reelCoverUrl?: string } = {},
 ): SocialAdapter<unknown> {
-  if (account.source === "demo") return demoAdapter();
   if (credential === null) throw new Error(`${account.platform} needs to be reconnected.`);
   const accessToken = credential.accessToken;
   switch (account.platform) {

@@ -366,7 +366,7 @@ fn account_status(account: &Json, syncing: bool) -> (String, bool) {
             } else {
                 match account["limited"].as_array().filter(|limited| !limited.is_empty()) {
                     Some(limited) => (format!("No access to {}", limited.iter().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")), false),
-                    None => (if account["source"] == "demo" { "Demo data" } else { "Connected" }.to_string(), false),
+                    None => ("Connected".to_string(), false),
                 }
             }
         }
@@ -475,16 +475,6 @@ pub fn accounts(s: &App) -> El {
         list = list.child(section);
     }
 
-    let has_demo = accounts.iter().any(|account| account["source"] == "demo");
-    let missing = theme::PLATFORMS.iter().any(|platform| !accounts.iter().any(|account| account["platform"] == *platform));
-    let mut foot = col().pt(6.0).gap(12.0).items_start();
-    if has_demo {
-        foot = foot.child(ui::button("remove-demo", "Remove demo data", ui::Kind::Outline).on_press(|s: &mut App| s.mutate("accounts:removeDemo", json!({}))));
-    } else if missing {
-        foot = foot.child(
-            ui::button("load-demo-accounts", "Fill empty platforms with demo data", ui::Kind::Outline).on_press(|s: &mut App| s.mutate("accounts:loadDemo", json!({}))),
-        );
-    }
     let mut session = row().gap(12.0).center_y().child(ui::button("sign-out", "Sign out", ui::Kind::Ghost).on_press(|s: &mut App| s.send(Cmd::SignOut)));
     if let AuthState::SignedIn { email: Some(email) } = &s.auth {
         session = session.child(text(email.to_uppercase()).font(theme::label(10.0)).color(theme::DIM));
@@ -507,5 +497,5 @@ pub fn accounts(s: &App) -> El {
             .child(ui::button("keep-account", "Keep it", ui::Kind::Outline).on_press(|s: &mut App| s.confirm_delete_account = false))
             .child(text("REMOVES EVERY CONNECTED ACCOUNT, ITS TOKENS AND SYNCED DATA, YOUR DRAFTS AND UPLOADS".to_string()).font(theme::label(10.0)).color(theme::coral()));
     }
-    ui::page("accounts", None, list.child(foot.child(session).child(delete)))
+    ui::page("accounts", None, list.child(col().pt(6.0).gap(12.0).items_start().child(session).child(delete)))
 }

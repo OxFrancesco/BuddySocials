@@ -135,9 +135,6 @@ impl DraftEdit {
     pub fn live_issue(&self, account: &Json) -> Option<String> {
         let platform = account["platform"].as_str().unwrap_or("");
         let label = theme::platform_label(platform);
-        if account["source"] == "demo" {
-            return Some("Demo accounts can't post.".into());
-        }
         if account["status"] == "reconnect" {
             return Some(format!("Sign in to {label} again."));
         }

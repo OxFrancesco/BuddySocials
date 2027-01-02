@@ -47,7 +47,6 @@ import type * as publish from "../publish.js";
 import type * as social_batch from "../social/batch.js";
 import type * as social_client from "../social/client.js";
 import type * as social_comments from "../social/comments.js";
-import type * as social_demo from "../social/demo.js";
 import type * as social_extract from "../social/extract.js";
 import type * as social_facebook from "../social/facebook.js";
 import type * as social_fetch from "../social/fetch.js";
@@ -108,7 +107,6 @@ declare const fullApi: ApiFromModules<{
   "social/batch": typeof social_batch;
   "social/client": typeof social_client;
   "social/comments": typeof social_comments;
-  "social/demo": typeof social_demo;
   "social/extract": typeof social_extract;
   "social/facebook": typeof social_facebook;
   "social/fetch": typeof social_fetch;

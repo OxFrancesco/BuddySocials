@@ -52,7 +52,6 @@ export default function Home() {
   const layout = useLayout();
   const accounts = useQuery(api.accounts.list, {});
   const syncNow = useMutation(api.accounts.syncNow);
-  const loadDemo = useMutation(api.accounts.loadDemo);
   // "sending" until the server claims syncs, then "waiting" until that sync ends.
   const [pull, setPull] = useState<"idle" | "sending" | "waiting">("idle");
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -117,7 +116,6 @@ export default function Home() {
       {accounts !== undefined && accounts.length === 0 ? (
         <EmptyPage>
           <Button testID="go-accounts" label="Connect accounts" onPress={() => router.navigate("/accounts")} />
-          <Button testID="load-demo" variant="ghost" label="Try with demo data" onPress={() => void loadDemo({})} />
         </EmptyPage>
       ) : (
         <Animated.ScrollView

@@ -23,7 +23,6 @@ import {
   syncYouTubeComments,
   type SyncedComment,
 } from "./social/comments";
-import type { DemoNative } from "./social/demo";
 import { countersFrom, extractComment, extractPost, followersFrom, type ExtractedPost } from "./social/extract";
 import { fetchWithRetry } from "./social/fetch";
 import { refreshPagesToken } from "./social/linkedinPages";
@@ -55,10 +54,9 @@ const INSIGHTS_EVERY_MS = 6 * 3_600_000;
 /** Hard wall-clock deadline so a hung upstream always releases the sync claim cleanly. */
 const SYNC_DEADLINE_MS = 85_000;
 
-/** Report metric names per source. YouTube Analytics uses its own names; demo uses ours. */
+/** Report metric names per platform. */
 const REPORT_METRICS: Partial<Record<string, Record<string, keyof DayRow>>> = {
   youtube: { views: "views", likes: "likes", comments: "comments", shares: "shares", subscribersGained: "followers" },
-  demo: { views: "views", likes: "likes", comments: "comments", shares: "shares", saves: "saves", followers: "followers" },
 };
 
 type DayRow = { day: string; views: number; likes: number; comments: number; shares: number; saves: number; followers: number };
@@ -313,7 +311,7 @@ export const syncAccount = internalAction({
     try {
       // 1. Kick off all three independent reads (daily report, followers, posts) in parallel.
       const hasReport = supports(manifest, "analytics.report.read", platform);
-      const reportNames = hasReport ? (REPORT_METRICS[adapter.id === "demo" ? "demo" : platform] ?? {}) : null;
+      const reportNames = hasReport ? (REPORT_METRICS[platform] ?? {}) : null;
       const reportRead =
         hasReport && reportNames !== null
           ? part("daily stats", () => {
@@ -346,7 +344,7 @@ export const syncAccount = internalAction({
       const businessRead = insightsDue ? readBusiness(ctx, account._id, businessCredential, args.backfill, deadline.signal) : Promise.resolve(null);
 
       // 2. Recent posts and their counters, in as few calls as each platform allows.
-      const direct = adapter.id !== "demo" && credential ? credential.accessToken : null;
+      const direct = credential ? credential.accessToken : null;
       const scopes = credential?.scopes ?? account.scopes;
       // LinkedIn's self-serve personal profile product (w_member_social) is write-only unless DMA read access is linked.
       const linkedinWriteOnlyMember =
@@ -436,16 +434,7 @@ export const syncAccount = internalAction({
           }
         }
         const { counters, native } = countersFrom([...metrics, ...(businessPosts?.get(post.platformPostId)?.metrics ?? [])]);
-        let history: { at: number; views: number }[] | undefined;
-        if (args.backfill && adapter.id === "demo" && now - post.publishedAt < COMMENT_WINDOW) {
-          const points: number[] = [];
-          for (let at = post.publishedAt + 3 * 3_600_000; at < now - 3_600_000; at += Math.max(6 * 3_600_000, (now - post.publishedAt) / 16)) {
-            points.push(at);
-          }
-          const views = (adapter.native as DemoNative).history(platform as Platform, post.platformPostId, points);
-          history = points.map((at, index) => ({ at, views: views[index] ?? 0 }));
-        }
-        return { ...post, counters, native, ...(history ? { history } : {}) };
+        return { ...post, counters, native };
       });
 
       // Resolve report & followers alongside post ingestion.
@@ -529,7 +518,7 @@ export const syncAccount = internalAction({
 
       // 4. Comments.
       if (supports(manifest, "comments.read", platform) || businessCredential !== null) {
-        const doneBefore = args.backfill ? now - (adapter.id === "demo" ? 1 : 30) * DAY : undefined;
+        const doneBefore = args.backfill ? now - 30 * DAY : undefined;
         let syncedComments: SyncedComment[] = [];
 
         if (direct && platform === "youtube") {

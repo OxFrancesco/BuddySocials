@@ -574,8 +574,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             col()
                 .gap(12.0)
                 .items_start()
-                .child(ui::button("go-accounts", "Connect accounts", ui::Kind::Primary).on_press(|s: &mut App| s.tab = Tab::Accounts))
-                .child(ui::button("load-demo", "Try with demo data", ui::Kind::Outline).on_press(|s: &mut App| s.mutate("accounts:loadDemo", json!({})))),
+                .child(ui::button("go-accounts", "Connect accounts", ui::Kind::Primary).on_press(|s: &mut App| s.tab = Tab::Accounts)),
         );
     }
     let Some(layout) = s.query("layouts:get", json!({})).and_then(Json::as_array) else { return col().grow(1.0) };

@@ -75,8 +75,7 @@ export default function Accounts() {
 
         {rows.map((account, index) => {
           const { platform } = account;
-          const demo = account.source === "demo";
-          const signIn = account.status === "reconnect" && !demo && (account.kind === "page" ? pagesAvailable : available?.[platform] === true);
+          const signIn = account.status === "reconnect" && (account.kind === "page" ? pagesAvailable : available?.[platform] === true);
           return (
             <View key={account._id} style={[{ borderTopWidth: index === 0 ? 0 : 1, borderTopColor: c.border }, signIn && !stacked ? { flexDirection: "row", alignItems: "center", gap: 8 } : null]}>
               <View style={signIn && !stacked ? { flex: 1 } : null}>
@@ -84,7 +83,7 @@ export default function Accounts() {
                   first
                   testID={`account-${platform}`}
                   leading={<PlatformLogo platform={platform} size={22} />}
-                  label={demo ? "Demo Data" : account.handle}
+                  label={account.handle}
                   note={noteOf(account, now)}
                   opens={!signIn}
                   onPress={() => {

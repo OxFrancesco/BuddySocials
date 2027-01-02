@@ -89,7 +89,7 @@ export function productUrl(input: string): string | null {
   return url.toString();
 }
 
-type Account = { _id: string; platform: Platform; source: "demo" | "direct"; status: string; scopes?: readonly string[] };
+type Account = { _id: string; platform: Platform; status: string; scopes?: readonly string[] };
 
 /** The connected accounts a post of this kind can go to right now. */
 export function accountsFor<T extends Account>(kind: AgentKind, accounts: readonly T[]): T[] {

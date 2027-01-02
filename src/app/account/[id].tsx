@@ -31,7 +31,6 @@ export default function AccountSheet() {
   const businessAvailable = useQuery(api.connectStore.tiktokBusinessAvailable, {}) === true;
   const syncNow = useMutation(api.accounts.syncNow);
   const disconnect = useMutation(api.connectStore.disconnect);
-  const removeDemo = useMutation(api.accounts.removeDemo);
   const { connect, busy } = useConnect();
 
   // Closes once: after an action, and when the account disappears, here or on another device.
@@ -52,7 +51,6 @@ export default function AccountSheet() {
   if (!account) return <View style={{ height: 240, backgroundColor: c.popover }} />;
 
   const { platform } = account;
-  const demo = account.source === "demo";
   const status = statusOf(account, now);
   const limit = limitOf(account);
   const signedOut = account.status === "reconnect";
@@ -74,7 +72,7 @@ export default function AccountSheet() {
       <View style={{ flexDirection: "row", gap: 14, paddingBottom: 14 }}>
         <PlatformLogo platform={platform} size={22} />
         <View style={{ flex: 1, gap: 1 }}>
-          <Strong size={17} accessibilityRole="header">{demo ? "Demo Data" : account.handle}</Strong>
+          <Strong size={17} accessibilityRole="header">{account.handle}</Strong>
           {account.kind === "page" ? <Small>{PLATFORM_LABEL[platform]} Page</Small> : null}
           {account.followers ? (
             <Small>
@@ -85,51 +83,45 @@ export default function AccountSheet() {
           {limit ? <Word tone="warn">{limit}</Word> : null}
         </View>
       </View>
-      {demo ? (
-        <Row testID="remove-demo" icon="cross" danger label="Remove Demo Data" onPress={() => void removeDemo({}).catch(failed)} />
-      ) : (
-        <>
-          {signedOut && (account.kind === "page" ? pagesAvailable : available?.[platform]) ? (
-            <Row testID="account-sign-in" icon="open" label={busy ? "Opening" : "Sign In Again"} disabled={busy !== null} onPress={() => signIn({ pages: account.kind === "page" })} />
-          ) : null}
-          {account.publishOnly && dmaAvailable && !signedOut ? (
-            <Row testID="connect-linkedin-posts" icon="posts" label={busy ? "Opening" : "Sync Posts"} disabled={busy !== null} onPress={() => signIn({ dma: true, accountId: account._id })} />
-          ) : null}
-          {platform === "tiktok" && businessAvailable && !account.tiktokBusinessConnected && !signedOut ? (
-            <Row testID="connect-tiktok-business" icon="comment" label={busy ? "Opening" : "Add Comments and Insights"} disabled={busy !== null} onPress={() => signIn({ business: true, accountId: account._id })} />
-          ) : null}
-          <Row
-            testID="account-sync"
-            icon="sync"
-            label="Sync Now"
-            note={account.lastSyncedAt ? <Small>Updated <Num tone="meta">{relativeTime(account.lastSyncedAt, now)}</Num></Small> : undefined}
-            disabled={busy !== null}
-            onPress={() => {
-              setNotice(null);
-              void syncNow({ accountId: account._id }).catch((cause) => setNotice({ text: syncErrorText(cause), error: true }));
-              leave();
-            }}
-          />
-          <Row
-            testID="account-remove"
-            icon="cross"
-            danger
-            label="Remove Account"
-            disabled={busy !== null}
-            onPress={() =>
-              ask(`Remove ${account.handle}?`, undefined, [
-                { text: "Keep", style: "cancel" },
-                {
-                  text: "Remove",
-                  style: "destructive",
-                  onPress: () =>
-                    void disconnect({ accountId: account._id }).catch(failed),
-                },
-              ])
-            }
-          />
-        </>
-      )}
+      {signedOut && (account.kind === "page" ? pagesAvailable : available?.[platform]) ? (
+        <Row testID="account-sign-in" icon="open" label={busy ? "Opening" : "Sign In Again"} disabled={busy !== null} onPress={() => signIn({ pages: account.kind === "page" })} />
+      ) : null}
+      {account.publishOnly && dmaAvailable && !signedOut ? (
+        <Row testID="connect-linkedin-posts" icon="posts" label={busy ? "Opening" : "Sync Posts"} disabled={busy !== null} onPress={() => signIn({ dma: true, accountId: account._id })} />
+      ) : null}
+      {platform === "tiktok" && businessAvailable && !account.tiktokBusinessConnected && !signedOut ? (
+        <Row testID="connect-tiktok-business" icon="comment" label={busy ? "Opening" : "Add Comments and Insights"} disabled={busy !== null} onPress={() => signIn({ business: true, accountId: account._id })} />
+      ) : null}
+      <Row
+        testID="account-sync"
+        icon="sync"
+        label="Sync Now"
+        note={account.lastSyncedAt ? <Small>Updated <Num tone="meta">{relativeTime(account.lastSyncedAt, now)}</Num></Small> : undefined}
+        disabled={busy !== null}
+        onPress={() => {
+          setNotice(null);
+          void syncNow({ accountId: account._id }).catch((cause) => setNotice({ text: syncErrorText(cause), error: true }));
+          leave();
+        }}
+      />
+      <Row
+        testID="account-remove"
+        icon="cross"
+        danger
+        label="Remove Account"
+        disabled={busy !== null}
+        onPress={() =>
+          ask(`Remove ${account.handle}?`, undefined, [
+            { text: "Keep", style: "cancel" },
+            {
+              text: "Remove",
+              style: "destructive",
+              onPress: () =>
+                void disconnect({ accountId: account._id }).catch(failed),
+            },
+          ])
+        }
+      />
     </ScrollView>
   );
 }

@@ -84,8 +84,6 @@ const postInput = v.object({
   publishedAt: v.number(),
   counters: postCountersValidator,
   native: v.record(v.string(), v.number()),
-  /** Lifetime views at earlier instants, only sent on the first sync of a demo account. */
-  history: v.optional(v.array(v.object({ at: v.number(), views: v.number() }))),
 });
 
 async function digestRow(ctx: QueryCtx, accountId: Id<"accounts">): Promise<Doc<"postDigests"> | null> {
@@ -109,7 +107,7 @@ export const posts = internalMutation({
   args: {
     accountId: v.id("accounts"),
     takenAt: v.number(),
-    /** False when the platform reports days directly (YouTube Analytics, demo). */
+    /** False when the platform reports days directly (YouTube Analytics). */
     deltaDaily: v.boolean(),
     posts: v.array(postInput),
   },
@@ -149,15 +147,14 @@ export const posts = internalMutation({
     for (let index = 0; index < args.posts.length; index++) {
       const input = args.posts[index]!;
       const existing = existingPosts[index] ?? null;
-      const { history, ...fields } = input;
 
       let postId: Id<"posts">;
       let mergedCounters: PostCounters;
-      let last = latestSnapshots[index] ?? null;
+      const last = latestSnapshots[index] ?? null;
       if (existing === null) {
         mergedCounters = input.counters;
         postId = await ctx.db.insert("posts", {
-          ...fields,
+          ...input,
           owner: account.owner,
           accountId: account._id,
           platform: account.platform,
@@ -166,12 +163,6 @@ export const posts = internalMutation({
         if (args.deltaDaily) {
           // A post seen for the first time lands on the day it was published.
           accumulateDay(dayKey(input.publishedAt), asDayCounters(input.counters));
-        }
-        for (const point of history ?? []) {
-          await ctx.db.insert("postSnapshots", { postId, takenAt: point.at, views: point.views });
-          if (last === null || point.at > last.takenAt) {
-            last = { takenAt: point.at } as Doc<"postSnapshots">;
-          }
         }
       } else {
         postId = existing._id;
@@ -183,22 +174,22 @@ export const posts = internalMutation({
         mergedCounters = counters;
         if (args.deltaDaily) accumulateDay(today, dayGrowth(existing.counters, counters, args.takenAt - input.publishedAt));
         // Instagram and TikTok rotate signed CDN thumbnail query params on every request; avoid
-        // rewriting unchanged posts (and flickering mobile thumbnails) unless other fields moved
+        // rewriting unchanged posts (and flickering mobile thumbnails) unless other input moved
         // or the stored URL is old enough to refresh.
         const thumbNeedsRefresh =
-          fields.thumbnailUrl !== existing.thumbnailUrl &&
+          input.thumbnailUrl !== existing.thumbnailUrl &&
           (existing.thumbnailUrl === undefined || args.takenAt - existing.lastSyncedAt >= THUMB_REFRESH_GAP);
         const coreChanged =
           !sameRecord(counters, existing.counters) ||
           !sameRecord(native, existing.native) ||
-          (Object.keys(fields) as (keyof typeof fields)[]).some(
-            (key) => key !== "counters" && key !== "native" && key !== "thumbnailUrl" && fields[key] !== existing[key],
+          (Object.keys(input) as (keyof typeof input)[]).some(
+            (key) => key !== "counters" && key !== "native" && key !== "thumbnailUrl" && input[key] !== existing[key],
           );
         if (coreChanged || thumbNeedsRefresh) {
           await ctx.db.patch("posts", existing._id, {
-            ...fields,
+            ...input,
             // Preserve the cached URL when only counters moved recently, or take the fresh URL when refreshing.
-            thumbnailUrl: fields.thumbnailUrl ?? existing.thumbnailUrl,
+            thumbnailUrl: input.thumbnailUrl ?? existing.thumbnailUrl,
             counters,
             native,
             lastSyncedAt: args.takenAt,

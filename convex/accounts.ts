@@ -8,15 +8,6 @@ import { enforceRateLimit, tryRateLimit } from "./lib/rateLimits";
 import { clearDeadClaim, dropSyncTimes, isRunning, lastAttempt, ownerSyncTimes, setSyncTimes, syncTimes } from "./lib/syncState";
 import { PLATFORMS } from "../shared/platforms";
 
-const DEMO_PROFILES = {
-  youtube: { handle: "@oddofrancesco", id: "UCdemo-oddofrancesco" },
-  instagram: { handle: "oddofrancesco", id: "17841400000000000" },
-  tiktok: { handle: "oddofrancesco", id: "demo-open-id" },
-  x: { handle: "oddofrancesco", id: "1400000000000000000" },
-  linkedin: { handle: "francesco-oddo", id: "urn:li:person:demo" },
-  facebook: { handle: "oddofrancesco", id: "100000000000000" },
-} as const;
-
 const MINUTE = 60_000;
 /** Cooldowns for automatic sync when the user opens or returns to the app. The app asks every 3 minutes. */
 const OPEN_SYNC_COOLDOWN_MS = 5 * MINUTE;
@@ -99,51 +90,23 @@ export const list = query({
   },
 });
 
-/** Adds a demo account for every platform that has no account yet, then syncs them. */
-export const loadDemo = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const owner = await requireOwner(ctx);
-    await enforceRateLimit(ctx, "sync", owner);
-    const created: Id<"accounts">[] = [];
-    const now = Date.now();
-    for (const platform of PLATFORMS) {
-      const existing = await ctx.db
-        .query("accounts")
-        .withIndex("by_owner_and_platform", (q) => q.eq("owner", owner).eq("platform", platform))
-        .first();
-      if (existing !== null) continue;
-      const profile = DEMO_PROFILES[platform];
-      const id = await ctx.db.insert("accounts", {
-        owner,
-        platform,
-        source: "demo",
-        platformAccountId: profile.id,
-        handle: profile.handle,
-        displayName: "Francesco Oddo",
-        status: "syncing",
-      });
-      await setSyncTimes(ctx, (await ctx.db.get("accounts", id))!, { startedAt: now });
-      created.push(id);
-      await ctx.scheduler.runAfter(0, internal.sync.syncAccount, { accountId: id, backfill: true, syncStartedAt: now });
-    }
-    return created.length;
-  },
-});
-
-export const removeDemo = mutation({
-  args: {},
-  handler: async (ctx) => {
-    const owner = await requireOwner(ctx);
-    const accounts = await ctx.db
-      .query("accounts")
-      .withIndex("by_owner", (q) => q.eq("owner", owner))
-      .take(20);
-    for (const account of accounts) {
+/**
+ * Takes away the made-up accounts that older versions could add, with everything synced for them.
+ * Run it once on each deployment: `bunx convex run accounts:purgeDemo`. After that, "demo" can leave the schema.
+ */
+export const purgeDemo = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("accounts").paginate({ numItems: 200, cursor: args.cursor ?? null });
+    let removed = 0;
+    for (const account of page.page) {
       if (account.source !== "demo") continue;
       await ctx.db.delete("accounts", account._id);
       await ctx.scheduler.runAfter(0, internal.accounts.purgeAccountData, { accountId: account._id });
+      removed += 1;
     }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.accounts.purgeDemo, { cursor: page.continueCursor });
+    return { removed, done: page.isDone };
   },
 });
 

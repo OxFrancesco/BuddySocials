@@ -147,7 +147,7 @@ export const storeConnection = internalMutation({
       (account) => account.source === "direct" && account.platformAccountId === args.platformAccountId,
     );
     let accountId = match?._id;
-    // A real account replaces the demo one for the same platform.
+    // A real account replaces the made-up one an older version added for the same platform.
     for (const account of existing) {
       if (account.source !== "demo") continue;
       await ctx.db.delete("accounts", account._id);

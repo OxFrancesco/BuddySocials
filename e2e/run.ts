@@ -1,5 +1,5 @@
 /**
- * End-to-end run on the connected Fold: sign in with Google, load demo data,
+ * End-to-end run on the connected Fold: sign in with Google,
  * customise home (resize, configure, add, reorder), open a post, reply to a
  * comment, check accounts and settings. Screenshots and a screen recording land in
  * e2e/artifacts. Usage: bun e2e/run.ts [--skip-sign-in]
@@ -54,12 +54,6 @@ async function main() {
     }
 
     step("Home");
-    const demo = await find({ id: "load-demo" });
-    if (demo) {
-      await tap({ id: "load-demo" });
-      await waitFor({ id: "widget-views" }, 60_000);
-      await sleep(6000);
-    }
     await waitFor({ id: "widget-views" }, 30_000);
     await sleep(2500);
     await screenshot("02-home");
