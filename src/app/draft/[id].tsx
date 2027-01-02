@@ -332,7 +332,8 @@ export default function DraftEditor() {
     const platforms = new Set([...Object.keys(texts), ...Object.keys(cleanOverrides)]);
     if (!fresh.piece || ((fresh.title ?? "").trim() === title.trim() && [...platforms].every((platform) => (texts[platform] ?? "") === (cleanOverrides[platform] ?? "")))) return fresh;
     setLoaded(false);
-    setError("This was changed on its page. Look it over, then try again.");
+    // A dialog, because the error line can be far below the button that was pressed.
+    ask("This was changed on its page.", "Look it over, then try again.");
     return null;
   }
 
