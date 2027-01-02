@@ -1,8 +1,8 @@
 import { v, type Infer } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
 import { httpAction, internalMutation, internalQuery, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { fileUrl } from "./lib/fileStore";
+import { allPieces, type Filed } from "./lib/pieces";
 import { claimUpload, newUpload } from "./media";
 import { MAX_COVER_BYTES, COVER_TYPE, MAX_DRAFT_MEDIA, MAX_DRAFT_TEXT, mediaKindOf } from "../shared/drafts";
 import { same } from "../shared/files";
@@ -16,8 +16,6 @@ import { kindValidator, pieceValidator, releaseValidator, stageValidator } from 
  */
 
 type Piece = Infer<typeof pieceValidator>;
-type Draft = Doc<"drafts">;
-type Filed = Draft & { piece: Piece };
 
 const catalogArgs = {
   slug: v.string(),
@@ -47,14 +45,6 @@ async function findPiece(ctx: QueryCtx, owner: string, slug: string): Promise<Fi
   return draft?.piece ? (draft as Filed) : null;
 }
 
-async function allPieces(ctx: QueryCtx, owner: string): Promise<Filed[]> {
-  const drafts = await ctx.db
-    .query("drafts")
-    .withIndex("by_owner_and_slug", (q) => q.eq("owner", owner).gt("piece.slug", ""))
-    .take(500);
-  return (drafts as Filed[]).sort((a, b) => a.piece.position - b.piece.position);
-}
-
 function toCatalog({ title, platformText, piece }: Filed): CatalogPiece {
   const src = (role: FileRole) => {
     const file = piece.files.find((candidate) => candidate.role === role);
@@ -81,11 +71,24 @@ function toCatalog({ title, platformText, piece }: Filed): CatalogPiece {
   };
 }
 
+/** The fields that go out with the post. */
+const POSTED = ["title", "postX", "postLinkedin"] as const;
+
 function checkText(name: Editable, value: string): void {
   if (name === "title" && (value.trim().length === 0 || value.length > MAX_TITLE)) throw new Error(`A title has 1 to ${MAX_TITLE} characters.`);
   if (name === "stage" && !(STAGES as readonly string[]).includes(value)) throw new Error("Unknown status.");
   const limit = name === "postX" || name === "postLinkedin" ? MAX_DRAFT_TEXT : MAX_NOTES;
   if (value.length > limit) throw new Error(`${name} holds up to ${limit} characters.`);
+}
+
+/** The page refuses a library with one piece it can't read, so these are its own rules. */
+function checkFacts(piece: CatalogPiece): void {
+  const named = (value: string) => value.length > 0 && value.length <= MAX_TITLE;
+  if (!named(piece.series)) throw new Error("A piece needs a series.");
+  if (!piece.downloads.every((download) => named(download.label))) throw new Error("Every download needs a label.");
+  for (const { where, date, url } of piece.releases) {
+    if (!named(where) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !url.startsWith("https://")) throw new Error("A release needs where, a date like 2027-01-02 and an https link.");
+  }
 }
 
 /** The whole library, in its own order, as the page shows it. */
@@ -108,24 +111,30 @@ export const file = internalQuery({
 
 /**
  * Adds a piece with the files it names, each already uploaded: `receipts` holds what the upload answered, by file name.
- * It goes in as a draft for no account, so nothing is sent or scheduled. A slug that exists is left alone.
+ * A file another piece already has is shared with it, not stored again. The piece goes in as a draft for no account, so
+ * nothing is sent or scheduled. A slug that exists is left alone.
  */
 export const add = internalMutation({
-  args: { owner: v.string(), piece: v.object(catalogArgs), position: v.number(), receipts: v.record(v.string(), v.string()), mimeTypes: v.record(v.string(), v.string()) },
-  handler: async (ctx, { owner, piece, position, receipts, mimeTypes }) => {
+  args: { owner: v.string(), piece: v.object(catalogArgs), receipts: v.record(v.string(), v.string()), mimeTypes: v.record(v.string(), v.string()) },
+  handler: async (ctx, { owner, piece, receipts, mimeTypes }) => {
     if (!validSlug(piece.slug)) throw new Error("A piece needs a short name made of a-z, 0-9 and dashes.");
     if ((await findPiece(ctx, owner, piece.slug)) !== null) return { added: false };
     for (const name of EDITABLE) checkText(name, piece[name]);
-    const taken = new Set((await allPieces(ctx, owner)).flatMap((other) => other.piece.files.map((held) => held.name)));
+    checkFacts(piece);
+    const others = await allPieces(ctx, owner);
+    const position = Math.max(-1, ...others.map((other) => other.piece.position)) + 1;
+    const shared = new Map(others.flatMap((other) => other.piece.files.map((held) => [held.name, held] as const)));
     const stored = new Map<string, { storageId: string; byteSize: number; mimeType: string }>();
     const files: Piece["files"] = [];
     for (const wanted of filesOf(piece)) {
       let held = stored.get(wanted.name);
       if (held === undefined) {
-        if (taken.has(wanted.name)) throw new Error(`Another piece already has a file named ${wanted.name}.`);
-        const uploaded = receipts[wanted.name] ? await claimUpload(ctx, owner, receipts[wanted.name]!) : null;
-        if (uploaded === null) throw new Error(`${wanted.name} hasn't been uploaded.`);
-        held = { storageId: uploaded.storageId, byteSize: uploaded.byteSize, mimeType: mimeTypes[wanted.name] ?? uploaded.mimeType };
+        const other = shared.get(wanted.name);
+        const uploaded = !other && receipts[wanted.name] ? await claimUpload(ctx, owner, receipts[wanted.name]!) : null;
+        if (!other && uploaded === null) throw new Error(`${wanted.name} hasn't been uploaded.`);
+        held = other
+          ? { storageId: other.storageId, byteSize: other.byteSize, mimeType: other.mimeType }
+          : { storageId: uploaded!.storageId, byteSize: uploaded!.byteSize, mimeType: mimeTypes[wanted.name] ?? uploaded!.mimeType };
         stored.set(wanted.name, held);
       }
       files.push({ ...wanted, ...held });
@@ -161,10 +170,13 @@ export const add = internalMutation({
   },
 });
 
-/** Changes a piece's fields. Only a field that changed since the person started editing is a conflict; then nothing is saved. */
+/**
+ * Changes a piece's fields. Only a field that changed since the person started editing is a conflict; then nothing is saved.
+ * What a scheduled post says, or one that is being sent, can't be changed from here.
+ */
 export const edit = internalMutation({
   args: { owner: v.string(), slug: v.string(), base: v.record(v.string(), v.string()), next: v.record(v.string(), v.string()) },
-  handler: async (ctx, { owner, slug, base, next }): Promise<{ status: "missing" | "conflict" } | { status: "saved"; piece: CatalogPiece }> => {
+  handler: async (ctx, { owner, slug, base, next }): Promise<{ status: "missing" | "conflict" | "busy" } | { status: "saved"; piece: CatalogPiece }> => {
     const draft = await findPiece(ctx, owner, slug);
     if (draft === null) return { status: "missing" };
     const current = toCatalog(draft);
@@ -172,6 +184,13 @@ export const edit = internalMutation({
       if (!(EDITABLE as readonly string[]).includes(name)) throw new Error(`${name} can't be changed here.`);
       checkText(name as Editable, value);
       if (current[name as Editable] !== base[name] && current[name as Editable] !== value) return { status: "conflict" };
+    }
+    if (POSTED.some((name) => next[name] !== undefined && next[name] !== current[name])) {
+      const deliveries = await ctx.db
+        .query("draftDeliveries")
+        .withIndex("by_draft", (q) => q.eq("draftId", draft._id))
+        .take(40);
+      if (draft.scheduledFor !== undefined || deliveries.some((delivery) => delivery.state === "queued" || delivery.state === "sending")) return { status: "busy" };
     }
     const texts: Record<string, string> = { ...draft.platformText };
     for (const [field, platform] of [["postX", "x"], ["postLinkedin", "linkedin"]] as const) {
@@ -196,17 +215,18 @@ export const edit = internalMutation({
   },
 });
 
-/** Keeps a picture or video that was added to a piece's notes. The same file twice is stored once. */
+/** Keeps a picture or video that was added to a piece's notes. The same file twice is stored once, and each piece that uses it says so. */
 export const addNoteFile = internalMutation({
-  args: { owner: v.string(), slug: v.string(), name: v.string(), receipt: v.string() },
+  args: { owner: v.string(), slug: v.string(), name: v.string(), receipt: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const draft = await findPiece(ctx, args.owner, args.slug);
     if (draft === null) throw new Error("Piece not found.");
     if (!validFileName(args.name)) throw new Error("Not a file name.");
-    for (const other of await allPieces(ctx, args.owner)) if (other.piece.files.some((held) => held.name === args.name)) return null;
-    const uploaded = await claimUpload(ctx, args.owner, args.receipt);
-    if (uploaded === null) throw new Error("File not found.");
-    const added = { name: args.name, role: "note" as const, text: "", storageId: uploaded.storageId, mimeType: uploaded.mimeType, byteSize: uploaded.byteSize };
+    if (draft.piece.files.some((held) => held.name === args.name)) return null;
+    const known = (await allPieces(ctx, args.owner)).flatMap((other) => other.piece.files).find((held) => held.name === args.name);
+    const stored = known ?? (args.receipt ? await claimUpload(ctx, args.owner, args.receipt) : null);
+    if (stored === null) throw new Error("File not found.");
+    const added = { name: args.name, role: "note" as const, text: "", storageId: stored.storageId, mimeType: stored.mimeType, byteSize: stored.byteSize };
     await ctx.db.patch("drafts", draft._id, { piece: { ...draft.piece, files: [...draft.piece.files, added] } });
     return null;
   },
@@ -256,7 +276,7 @@ export const write = httpAction(async (ctx, request) => {
     if (action === "note") return answer(await ctx.runMutation(internal.library.addNoteFile, { ...(args as never as Omit<typeof internal.library.addNoteFile._args, "owner">), owner }));
     if (action === "edit") {
       const result = await ctx.runMutation(internal.library.edit, { ...(args as never as Omit<typeof internal.library.edit._args, "owner">), owner });
-      return answer(result, result.status === "missing" ? 404 : result.status === "conflict" ? 409 : 200);
+      return answer(result, result.status === "missing" ? 404 : result.status === "conflict" ? 409 : result.status === "busy" ? 423 : 200);
     }
     return answer({ error: "Unknown action." }, 400);
   } catch (error) {

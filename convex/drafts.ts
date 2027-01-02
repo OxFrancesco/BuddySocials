@@ -1,10 +1,11 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { fileUrl } from "./lib/fileStore";
+import { keepShared, merged } from "./lib/pieces";
 import { discard, hold, newUpload, release, uploadFor } from "./media";
 import {
   accountIssues,
@@ -12,6 +13,7 @@ import {
   MAX_COVER_BYTES,
   MAX_DRAFT_MEDIA,
   MAX_DRAFT_TEXT,
+  mediaKindOf,
   postingIssues,
   textForPlatform,
   YOUTUBE_TITLE_LIMIT,
@@ -33,6 +35,8 @@ const mediaValidator = v.object({
 const youtubeVisibilityValidator = v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"));
 const platformTextValidator = v.record(v.string(), v.string());
 
+const baseValidator = v.object({ title: v.union(v.null(), v.string()), platformText: platformTextValidator, stage: v.optional(stageValidator), notes: v.optional(v.string()) });
+
 const saveArgs = {
   /** Omit to create a draft. */
   draftId: v.optional(v.id("drafts")),
@@ -52,6 +56,11 @@ const saveArgs = {
   /** Only for a piece of the content library: where it stands and its notes. Omit to leave them unchanged. */
   stage: v.optional(stageValidator),
   notes: v.optional(v.string()),
+  /**
+   * What these fields were when the person opened the draft. For a piece of the content library, which its page edits too:
+   * a field they didn't touch keeps what it is now, and one that both changed refuses the save.
+   */
+  base: v.optional(baseValidator),
 };
 
 type Status = "draft" | "scheduled" | "publishing" | "published" | "partial" | "failed";
@@ -177,6 +186,27 @@ async function cancelJob(ctx: MutationCtx, jobId: Id<"_scheduled_functions"> | u
   }
 }
 
+/** The save of someone who opened a piece before it may have changed on its page. */
+function mergePiece(
+  draft: Doc<"drafts">,
+  piece: NonNullable<Doc<"drafts">["piece"]>,
+  args: { title?: string | null; platformText?: Record<string, string> | null; stage?: Stage; notes?: string },
+  base: Infer<typeof baseValidator>,
+) {
+  const words = (text: string | null | undefined) => text?.trim() ?? "";
+  const platformText: Record<string, string> = {};
+  for (const platform of new Set([...Object.keys(draft.platformText ?? {}), ...Object.keys(args.platformText ?? {})])) {
+    const text = merged(draft.platformText?.[platform] ?? "", base.platformText[platform] ?? "", args.platformText?.[platform] ?? "");
+    if (text) platformText[platform] = text;
+  }
+  return {
+    ...(args.title !== undefined ? { title: words(args.title) === words(base.title) ? (draft.title ?? null) : merged(words(draft.title), words(base.title), words(args.title)) } : {}),
+    ...(args.platformText !== undefined ? { platformText } : {}),
+    ...(args.stage !== undefined ? { stage: merged(piece.stage, base.stage, args.stage) } : {}),
+    ...(args.notes !== undefined ? { notes: merged(piece.notes, base.notes, args.notes) } : {}),
+  };
+}
+
 /** Creates or updates a draft for `owner`, checking every account and file against them. */
 export async function saveFor(
   ctx: MutationCtx,
@@ -193,6 +223,7 @@ export async function saveFor(
     claudeSessionId?: string | null;
     stage?: Stage;
     notes?: string;
+    base?: Infer<typeof baseValidator>;
   },
 ): Promise<Id<"drafts">> {
   if (args.notes !== undefined && args.notes.length > MAX_NOTES) throw new Error(`Notes hold up to ${MAX_NOTES} characters.`);
@@ -209,6 +240,7 @@ export async function saveFor(
   const now = Date.now();
   const draft = args.draftId === undefined ? null : await ctx.db.get("drafts", args.draftId);
   if (args.draftId !== undefined && (draft === null || draft.owner !== owner)) throw new Error("Draft not found.");
+  if (draft?.piece && args.base) args = { ...args, ...mergePiece(draft, draft.piece, args, args.base) };
   const cleanedTitle = args.title === undefined ? undefined : args.title === null || !args.title.trim() ? null : args.title.trim();
   const cleanedPlatformText = args.platformText === undefined ? undefined : args.platformText === null ? null : normalizePlatformText(args.platformText) ?? null;
   const cleanedSession =
@@ -220,7 +252,9 @@ export async function saveFor(
   if (args.media) {
     media = [];
     for (const item of args.media) {
-      const kept = draft?.media.find((existing) => existing.storageId === item.storageId);
+      const own = draft?.piece?.files.find((file) => file.storageId === item.storageId);
+      const ownKind = own ? mediaKindOf(own.mimeType) : null;
+      const kept = draft?.media.find((existing) => existing.storageId === item.storageId) ?? (own && ownKind ? { storageId: own.storageId, kind: ownKind, mimeType: own.mimeType, byteSize: own.byteSize, filename: own.name } : undefined);
       const upload = await uploadFor(ctx, item.storageId);
       if (upload === null) {
         // Attached before uploads were tracked.
@@ -325,9 +359,9 @@ async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">)
   }
   await cancelJob(ctx, draft.scheduledJobId);
   for (const delivery of deliveries) await ctx.db.delete("draftDeliveries", delivery._id);
-  for (const item of draft.media) await discard(ctx, item.storageId);
-  if (draft.cover) await discard(ctx, draft.cover.storageId);
-  for (const file of draft.piece?.files ?? []) await discard(ctx, file.storageId);
+  const kept = await keepShared(ctx, draft);
+  const files = [...draft.media, ...(draft.cover ? [draft.cover] : []), ...(draft.piece?.files ?? [])];
+  for (const storageId of new Set(files.map((file) => file.storageId))) if (!kept.has(storageId)) await discard(ctx, storageId);
   // A post the agent made is that draft, so it goes with it.
   const made = await ctx.db
     .query("agentPosts")
@@ -502,6 +536,9 @@ export const saveInternal = internalMutation({
     mediaIds: v.optional(v.array(v.string())),
     cover: saveArgs.cover,
     claudeSessionId: saveArgs.claudeSessionId,
+    stage: saveArgs.stage,
+    notes: saveArgs.notes,
+    base: saveArgs.base,
   },
   handler: async (ctx, { owner, mediaIds, ...args }) =>
     // saveFor replaces these with the server's own record of each upload.

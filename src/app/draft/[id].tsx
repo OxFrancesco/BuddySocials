@@ -27,7 +27,7 @@ import {
   type DraftMediaKind,
   type YoutubeVisibility,
 } from "@shared/drafts";
-import { MAX_NOTES, STAGES, STAGE_LABEL, type Stage } from "@shared/library";
+import { MAX_NOTES, PIECE_LOSS, STAGES, STAGE_LABEL, type Stage } from "@shared/library";
 import { PLATFORM_LABEL, type Platform } from "@shared/platforms";
 import { NO_EDIT, downloadImage, formatDuration, isEdited, renderImage, sizeOf, uploadFile, type ImageEdit, type LocalImage } from "@/lib/media";
 import { useWide } from "@/lib/hooks";
@@ -175,6 +175,7 @@ export default function DraftEditor() {
   /** Only for a piece of the content library: where it stands and its notes, and what both were when last saved. */
   const [piece, setPiece] = useState<Piece | null>(null);
   const [pieceSaved, setPieceSaved] = useState<Piece | null>(null);
+  const [base, setBase] = useState<{ title: string | null; platformText: Record<string, string> } | null>(null);
   const [loaded, setLoaded] = useState(draftId === null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -212,6 +213,7 @@ export default function DraftEditor() {
     const loadedPiece = existing.piece ? { stage: existing.piece.stage, notes: existing.piece.notes } : null;
     setPiece(loadedPiece);
     setPieceSaved(loadedPiece);
+    setBase(loadedPiece ? { title: existing.title, platformText: loadedOverrides } : null);
     setSavedAs(snapshot(loadedTitle, existing.text, loadedOverrides, loadedVis, ids, saved(items), loadedCover?.storageId ?? null));
     setLoaded(true);
   }, [existing, loaded]);
@@ -283,11 +285,13 @@ export default function DraftEditor() {
         accountIds,
         media,
         cover: cover ? cover.storageId : null,
-        // Only what changed here, so an edit made on the page meanwhile stays.
+        // The page edits pieces too. With what was here when it opened, the server keeps what changed there meanwhile.
+        ...(base ? { base: { ...base, ...pieceSaved } } : {}),
         ...(piece && piece.stage !== pieceSaved?.stage ? { stage: piece.stage } : {}),
         ...(piece && piece.notes !== pieceSaved?.notes ? { notes: piece.notes } : {}),
       });
       setPieceSaved(piece);
+      if (base) setBase({ title: title.trim() || null, platformText: cleanOverrides });
       setSavedAs(snapshot(title, text, cleanOverrides, youtubeVisibility, accountIds, media, cover?.storageId ?? null));
       setDraftId(savedId);
       return savedId;
@@ -378,7 +382,7 @@ export default function DraftEditor() {
 
   function confirmDelete() {
     if (draftId === null) return;
-    ask("Delete this draft?", undefined, [
+    ask("Delete this draft?", existing?.piece ? PIECE_LOSS : undefined, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -808,7 +812,8 @@ export default function DraftEditor() {
         {loaded && piece ? (
           <View style={{ gap: 8 }}>
             <Strong>Status</Strong>
-            <Chips label="Status" testIDPrefix="piece-stage" options={STAGES.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))} value={piece.stage} onChange={(stage) => (locked ? undefined : setPiece({ ...piece, stage }))} />
+            {/* Released isn't a choice here: such a piece leaves Drafts, and only its page could bring it back. */}
+            <Chips label="Status" testIDPrefix="piece-stage" options={STAGES.filter((stage) => stage !== "released").map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))} value={piece.stage} onChange={(stage) => (locked ? undefined : setPiece({ ...piece, stage }))} />
             <Strong>Notes</Strong>
             <Field testID="piece-notes" accessibilityLabel="Notes" value={piece.notes} onChangeText={(notes) => setPiece({ ...piece, notes })} editable={!locked} multiline scrollEnabled={false} maxLength={MAX_NOTES} textAlignVertical="top" />
           </View>

@@ -88,7 +88,8 @@ pub enum Event {
     /// The new build is installed and how to start it, or why it couldn't be.
     UpdateInstalled(Result<crate::update::Relaunch, String>),
     /// A draft save completed and returned its Convex ID.
-    DraftSaved(String),
+    /// The draft's ID and what was sent for it.
+    DraftSaved(String, Json),
     /// The loopback Studio MCP server is listening and ready for Claude Code.
     BridgeReady(BridgeInfo),
     /// Claude Code created or updated a draft via the Studio MCP bridge.
@@ -280,7 +281,7 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                         tokio::spawn(async move {
                             match client.mutation("drafts:save", args_of(&draft.to_string())).await {
                                 Ok(FunctionResult::Value(Value::String(id))) => {
-                                    out.push(Event::DraftSaved(id));
+                                    out.push(Event::DraftSaved(id, draft));
                                     if !quiet {
                                         out.push(Event::Notice("Draft saved.".into()));
                                     }
@@ -300,7 +301,7 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                                 Ok(result) => return out.push(Event::Notice(failure(&result).unwrap_or_else(|| "The draft could not be saved.".into()))),
                                 Err(_) => return out.push(Event::Notice("The draft could not be saved.".into())),
                             };
-                            out.push(Event::DraftSaved(draft_id.clone()));
+                            out.push(Event::DraftSaved(draft_id.clone(), draft));
                             let mut args = serde_json::json!({ "draftId": draft_id });
                             if let Some(ids) = account_ids {
                                 args["accountIds"] = serde_json::json!(ids);
@@ -321,7 +322,7 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                                 Ok(result) => return out.push(Event::Notice(failure(&result).unwrap_or_else(|| "The draft could not be saved.".into()))),
                                 Err(_) => return out.push(Event::Notice("The draft could not be saved.".into())),
                             };
-                            out.push(Event::DraftSaved(draft_id.clone()));
+                            out.push(Event::DraftSaved(draft_id.clone(), draft));
                             let args = serde_json::json!({ "draftId": draft_id, "at": at });
                             match client.mutation("drafts:schedule", args_of(&args.to_string())).await {
                                 Ok(result) => {

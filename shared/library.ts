@@ -7,6 +7,9 @@ export const STAGE_LABEL: Record<Stage, string> = { draft: "Draft", in_review: "
 export const PIECE_KINDS = ["video", "carousel", "plan", "short"] as const;
 export type PieceKind = (typeof PIECE_KINDS)[number];
 
+/** Asked before a piece is deleted, because more goes than the text. */
+export const PIECE_LOSS = "This also deletes its notes and files from your content library.";
+
 /** What a file is for. `text` beside it is a slide's headline or a download's label. */
 export const FILE_ROLES = ["poster", "wide", "tall", "captions", "slide", "download", "note"] as const;
 export type FileRole = (typeof FILE_ROLES)[number];
