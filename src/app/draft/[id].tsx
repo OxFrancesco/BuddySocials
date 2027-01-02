@@ -2,7 +2,7 @@ import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Image, Pressable, ScrollView, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
@@ -135,6 +135,7 @@ function tomorrowAt(hour: number): number {
 
 export default function DraftEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const navigation = useNavigation();
   const c = useColors();
   const wide = useWide();
   const insets = useSafeAreaInsets();
@@ -370,8 +371,19 @@ export default function DraftEditor() {
         text: "Delete",
         style: "destructive",
         onPress: () => {
-          // It stays open when the server refuses, such as when its scheduled time came while this was being asked.
-          void remove({ draftId }).then(() => router.back(), (cause) => setError(sentence(cause, "Couldn't delete the draft. Try again.")));
+          // It stays open when the server refuses, such as when its scheduled time came while this was being asked. On a slow
+          // connection the person may have closed it by then, and the page under it must stay.
+          setError(null);
+          setBusy(true);
+          void remove({ draftId }).then(
+            () => {
+              if (navigation.isFocused()) router.back();
+            },
+            (cause) => {
+              setBusy(false);
+              setError(sentence(cause, "Couldn't delete the draft. Try again."));
+            },
+          );
         },
       },
     ]);
