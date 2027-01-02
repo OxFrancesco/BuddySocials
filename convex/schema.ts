@@ -10,14 +10,15 @@ import {
   postCountersValidator,
   trendPostValidator,
   widgetValidator,
+  pieceValidator,
 } from "./validators";
 
 export default defineSchema({
   accounts: defineTable({
     owner: v.string(),
     platform: platformValidator,
-    /** Always "direct". "demo" is what older versions wrote, and goes once accounts:purgeDemo has run everywhere. Keep `source` itself: installed desktop apps read it. */
-    source: v.union(v.literal("demo"), v.literal("direct")),
+    /** Installed desktop apps read it. */
+    source: v.literal("direct"),
     platformAccountId: v.string(),
     handle: v.string(),
     displayName: v.string(),
@@ -234,9 +235,13 @@ export default defineSchema({
     scheduledJobId: v.optional(v.id("_scheduled_functions")),
     /** Optional linked Claude Code session ID from the desktop Studio. */
     claudeSessionId: v.optional(v.string()),
+    /** Set when the draft is a piece of the content library (convex/library.ts). */
+    piece: v.optional(pieceValidator),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_owner_and_updatedAt", ["owner", "updatedAt"]),
+  })
+    .index("by_owner_and_updatedAt", ["owner", "updatedAt"])
+    .index("by_owner_and_slug", ["owner", "piece.slug"]),
 
   /** Every file uploaded for a draft. `unusedSince` is set while no draft holds it; `expiresAt` is when cleanup deletes it. */
   uploads: defineTable({

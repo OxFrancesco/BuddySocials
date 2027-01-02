@@ -5,6 +5,7 @@ import { friendlyConnectError } from "./lib/connectErrors";
 import { dayKey } from "../shared/format";
 import type { Platform } from "../shared/platforms";
 import { verifyMetaRequest } from "./lib/signedRequest";
+import * as library from "./library";
 import * as mcp from "./mcp";
 
 const http = httpRouter();
@@ -202,6 +203,10 @@ http.route({
     return new Response(null, { status: 200 });
   }),
 });
+
+/** The content library behind the page at /content. */
+http.route({ path: "/library", method: "GET", handler: library.read });
+http.route({ path: "/library", method: "POST", handler: library.write });
 
 /** The MCP server: one stateless endpoint, signed in through WorkOS AuthKit. */
 http.route({ path: "/mcp", method: "POST", handler: mcp.post });

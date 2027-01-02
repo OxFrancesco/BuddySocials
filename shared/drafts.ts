@@ -45,7 +45,8 @@ const POSTING_SCOPES: Partial<Record<Platform, readonly string[]>> = {
 };
 
 export const MAX_DRAFT_TEXT = 5000;
-export const MAX_DRAFT_MEDIA = 4;
+/** What Instagram and Facebook take in one post. X takes 4, which MEDIA_RULES checks. */
+export const MAX_DRAFT_MEDIA = 10;
 
 /** A cover is the picture shown before a video plays: the YouTube thumbnail and the Instagram Reel cover. */
 export const COVER_TYPE = "image/jpeg";

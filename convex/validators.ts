@@ -90,3 +90,31 @@ export const trendPostValidator = v.object({
   likes: v.optional(v.number()),
   postedAt: v.optional(v.number()),
 });
+
+export const kindValidator = v.union(v.literal("video"), v.literal("carousel"), v.literal("plan"), v.literal("short"));
+export const stageValidator = v.union(v.literal("draft"), v.literal("in_review"), v.literal("ready"), v.literal("released"));
+export const releaseValidator = v.object({ where: v.string(), date: v.string(), url: v.string() });
+
+/** What a draft carries when it is a piece of the content library. Names and words are explained in shared/library.ts. */
+export const pieceValidator = v.object({
+  slug: v.string(),
+  kind: kindValidator,
+  series: v.string(),
+  topic: v.string(),
+  hook: v.string(),
+  notes: v.string(),
+  stage: stageValidator,
+  /** Its place in the library, from 0. */
+  position: v.number(),
+  files: v.array(
+    v.object({
+      name: v.string(),
+      role: v.union(v.literal("poster"), v.literal("wide"), v.literal("tall"), v.literal("captions"), v.literal("slide"), v.literal("download"), v.literal("note")),
+      text: v.string(),
+      storageId: v.string(),
+      mimeType: v.string(),
+      byteSize: v.number(),
+    }),
+  ),
+  releases: v.array(releaseValidator),
+});

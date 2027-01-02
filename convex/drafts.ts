@@ -18,7 +18,9 @@ import {
   YOUTUBE_VISIBILITY,
   type YoutubeVisibility,
 } from "../shared/drafts";
+import { MAX_NOTES, type Stage } from "../shared/library";
 import { isPlatform } from "../shared/platforms";
+import { stageValidator } from "./validators";
 
 const mediaValidator = v.object({
   storageId: v.string(),
@@ -47,6 +49,9 @@ const saveArgs = {
   cover: v.optional(v.union(v.null(), v.string())),
   /** Optional linked Claude Code Studio session ID. */
   claudeSessionId: v.optional(v.union(v.null(), v.string())),
+  /** Only for a piece of the content library: where it stands and its notes. Omit to leave them unchanged. */
+  stage: v.optional(stageValidator),
+  notes: v.optional(v.string()),
 };
 
 type Status = "draft" | "scheduled" | "publishing" | "published" | "partial" | "failed";
@@ -74,6 +79,11 @@ function statusOf(waiting: number, deliveries: Doc<"draftDeliveries">[], schedul
   const published = states.filter((state) => state === "published").length;
   if (published === 0) return scheduledFor !== undefined ? "scheduled" : "failed";
   return waiting === 0 ? "published" : "partial";
+}
+
+async function posterOf(ctx: QueryCtx, draft: Doc<"drafts">): Promise<string | null> {
+  const poster = draft.piece?.files.find((file) => file.role === "poster");
+  return poster ? await fileUrl(ctx, poster.storageId) : null;
 }
 
 async function hydrateDraft(ctx: QueryCtx, draft: Doc<"drafts">, accounts: Doc<"accounts">[], now: number) {
@@ -117,7 +127,9 @@ async function hydrateDraft(ctx: QueryCtx, draft: Doc<"drafts">, accounts: Doc<"
     ),
     cover: draft.cover ? { storageId: draft.cover.storageId, url: await fileUrl(ctx, draft.cover.storageId) } : null,
     targets,
-    status: statusOf(targets.filter((target) => target.state !== "published").length, deliveries, draft.scheduledFor, now),
+    // A piece released by hand is out, though nothing was sent from here.
+    status: deliveries.length === 0 && targets.length === 0 && draft.piece?.stage === "released" ? ("published" as const) : statusOf(targets.filter((target) => target.state !== "published").length, deliveries, draft.scheduledFor, now),
+    piece: draft.piece ? { stage: draft.piece.stage, notes: draft.piece.notes, poster: await posterOf(ctx, draft) } : null,
     scheduledFor: draft.scheduledFor ?? null,
     claudeSessionId: draft.claudeSessionId ?? null,
     updatedAt: draft.updatedAt,
@@ -179,8 +191,11 @@ export async function saveFor(
     media?: Doc<"drafts">["media"];
     cover?: string | null;
     claudeSessionId?: string | null;
+    stage?: Stage;
+    notes?: string;
   },
 ): Promise<Id<"drafts">> {
+  if (args.notes !== undefined && args.notes.length > MAX_NOTES) throw new Error(`Notes hold up to ${MAX_NOTES} characters.`);
   if (args.text.length > MAX_DRAFT_TEXT) throw new Error(`A draft holds up to ${MAX_DRAFT_TEXT} characters.`);
   if (args.title && [...args.title.trim()].length > YOUTUBE_TITLE_LIMIT * 2) {
     throw new Error(`Title holds up to ${YOUTUBE_TITLE_LIMIT * 2} characters.`);
@@ -273,10 +288,13 @@ export async function saveFor(
     ...(media ? { media } : {}),
     ...(cover !== undefined ? { cover: cover ?? undefined } : {}),
     ...(cleanedSession !== undefined ? { claudeSessionId: cleanedSession ?? undefined } : {}),
+    ...(draft.piece && (args.stage !== undefined || args.notes !== undefined) ? { piece: { ...draft.piece, stage: args.stage ?? draft.piece.stage, notes: args.notes ?? draft.piece.notes } } : {}),
     updatedAt: now,
   });
   for (const upload of uploads) if (upload.draftId === undefined) await hold(ctx, upload, draft._id);
-  if (cover !== undefined && draft.cover) await release(ctx, owner, { ...draft.cover, kind: "image" });
+  // A piece keeps its own files, also when they are taken off the post.
+  const held = (storageId: string) => draft.piece?.files.some((file) => file.storageId === storageId) ?? false;
+  if (cover !== undefined && draft.cover && !held(draft.cover.storageId)) await release(ctx, owner, { ...draft.cover, kind: "image" });
   if (cover) {
     // A video already on YouTube gets the new cover as its thumbnail.
     for (const delivery of deliveries) {
@@ -288,7 +306,7 @@ export async function saveFor(
   if (media) {
     // Anything taken off the draft waits for cleanup instead of staying in storage for good.
     for (const item of draft.media) {
-      if (!media.some((next) => next.storageId === item.storageId)) await release(ctx, owner, item);
+      if (!media.some((next) => next.storageId === item.storageId) && !held(item.storageId)) await release(ctx, owner, item);
     }
   }
   return draft._id;
@@ -309,6 +327,7 @@ async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">)
   for (const delivery of deliveries) await ctx.db.delete("draftDeliveries", delivery._id);
   for (const item of draft.media) await discard(ctx, item.storageId);
   if (draft.cover) await discard(ctx, draft.cover.storageId);
+  for (const file of draft.piece?.files ?? []) await discard(ctx, file.storageId);
   // A post the agent made is that draft, so it goes with it.
   const made = await ctx.db
     .query("agentPosts")

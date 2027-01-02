@@ -14,7 +14,8 @@ use serde_json::{Value as Json, json};
 use crate::backend::Cmd;
 use crate::{App, DraftEdit, theme, ui};
 
-pub const MAX_ITEMS: usize = 4;
+/// Mirrors MAX_DRAFT_MEDIA in shared/drafts.ts.
+pub const MAX_ITEMS: usize = 10;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES: u64 = 200 * 1024 * 1024;
 /// X takes images up to 5 MB, the strictest of the platforms, so larger ones are re-encoded on the way in.

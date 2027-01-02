@@ -144,15 +144,9 @@ export const storeConnection = internalMutation({
       .withIndex("by_owner_and_platform", (q) => q.eq("owner", args.owner).eq("platform", args.platform))
       .take(20);
     const match = existing.find(
-      (account) => account.source === "direct" && account.platformAccountId === args.platformAccountId,
+      (account) => account.platformAccountId === args.platformAccountId,
     );
     let accountId = match?._id;
-    // A real account replaces the made-up one an older version added for the same platform.
-    for (const account of existing) {
-      if (account.source !== "demo") continue;
-      await ctx.db.delete("accounts", account._id);
-      await ctx.scheduler.runAfter(0, internal.accounts.purgeAccountData, { accountId: account._id });
-    }
     const syncStartedAt = Date.now();
     if (accountId === undefined) {
       accountId = await ctx.db.insert("accounts", {
