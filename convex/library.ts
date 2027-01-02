@@ -135,7 +135,11 @@ export const add = internalMutation({
       if (held === undefined) {
         const other = shared.get(wanted.name);
         const uploaded = !other && receipts[wanted.name] ? await claimUpload(ctx, owner, receipts[wanted.name]!) : null;
-        if (!other && uploaded === null) throw new Error(`${wanted.name} hasn't been uploaded.`);
+        if (!other && uploaded === null) {
+          // A link in the text to a file nobody has is only a broken link, as it is when a text is edited.
+          if (wanted.role === "note") continue;
+          throw new Error(`${wanted.name} hasn't been uploaded.`);
+        }
         held = other
           ? { storageId: other.storageId, byteSize: other.byteSize, mimeType: other.mimeType }
           : { storageId: uploaded!.storageId, byteSize: uploaded!.byteSize, mimeType: mimeTypes[wanted.name] ?? uploaded!.mimeType };
