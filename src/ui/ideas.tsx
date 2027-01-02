@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState, type ComponentRef, type RefObject } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
@@ -106,12 +106,14 @@ function SourcePost({ post, first }: { post: Trend["posts"][number]; first: bool
   );
 }
 
+type ViewRef = ComponentRef<typeof View>;
+
 /** The button that made the last request, so the panel that answers it never covers it. */
-type Pressed = RefObject<View | null>;
+type Pressed = RefObject<ViewRef | null>;
 
 /** Asks for one kind of post, and says so in place. Pressing it again offers to take the request back. */
 function RequestButton({ label, kind, product, trend, request, pressed }: { label: string; kind: AgentKind; product: Product; trend: Trend; request: AgentPost | undefined; pressed: Pressed }) {
-  const self = useRef<View>(null);
+  const self = useRef<ViewRef>(null);
   const make = useMutation(api.agent.make);
   const dismiss = useMutation(api.agent.dismiss);
   const [sending, setSending] = useState(false);
@@ -207,7 +209,7 @@ function MadePost({ post, title, first }: { post: AgentPost; title: string; firs
 }
 
 function ProductIdeas({ product, posts, pressed }: { product: Product; posts: AgentPost[]; pressed: Pressed }) {
-  const actions = useRef<View>(null);
+  const actions = useRef<ViewRef>(null);
   const search = useMutation(api.agent.findTrends);
   const remove = useMutation(api.agent.removeProduct);
   const again = useMutation(api.agent.addProduct);
@@ -258,7 +260,7 @@ function ProductIdeas({ product, posts, pressed }: { product: Product; posts: Ag
 
 /** Requests wait until the person's own agent is told about them, so this gives them the words to paste. It stands under the list, where it pushes nothing away. */
 function AskAgent({ onShown }: { onShown: (top: number) => void }) {
-  const self = useRef<View>(null);
+  const self = useRef<ViewRef>(null);
   const c = useColors();
   const ground = useGround();
   return (
@@ -279,7 +281,7 @@ export function Ideas({ visible }: { visible: boolean }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const list = useRef<KeyboardAwareScrollViewRef>(null);
   const offset = useRef(0);
-  const pressed = useRef<View>(null);
+  const pressed = useRef<ViewRef>(null);
   /** Scrolls only as far as the panel would cover the button that was just pressed. */
   const uncover = (top: number) =>
     pressed.current?.measureInWindow((_x, y, _width, height) => {
