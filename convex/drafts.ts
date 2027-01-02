@@ -200,7 +200,7 @@ function mergePiece(
     if (text) platformText[platform] = text;
   }
   return {
-    ...(args.title !== undefined ? { title: words(args.title) === words(base.title) ? (draft.title ?? null) : merged(words(draft.title), words(base.title), words(args.title)) } : {}),
+    ...(args.title !== undefined ? { title: words(args.title) === words(base.title) ? undefined : merged(words(draft.title), words(base.title), words(args.title)) } : {}),
     ...(args.platformText !== undefined ? { platformText } : {}),
     ...(args.stage !== undefined ? { stage: merged(piece.stage, base.stage, args.stage) } : {}),
     ...(args.notes !== undefined ? { notes: merged(piece.notes, base.notes, args.notes) } : {}),
