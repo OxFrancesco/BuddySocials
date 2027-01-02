@@ -45,6 +45,28 @@ impl QuerySpec {
     }
 }
 
+/// By draft: the `base` its last save started from, the one it left behind, and when.
+type Saves = tokio::sync::Mutex<HashMap<String, (Json, Json, std::time::Instant)>>;
+/// How long a save may still have been written before the one before it was answered.
+const OVERLAP: Duration = Duration::from_secs(20);
+
+/// Saves one at a time. One that was written before the previous was answered still names the old `base`, so it gets the new one.
+async fn save_draft(client: &mut ConvexClient, draft: &mut Json, saves: &Saves) -> anyhow::Result<FunctionResult> {
+    let mut last = saves.lock().await;
+    let id = draft["draftId"].as_str().map(str::to_string);
+    let named = draft.get("base").cloned();
+    if let (Some(id), Some(base)) = (&id, &named) {
+        if let Some((_, left, _)) = last.get(id).filter(|(from, _, at)| from == base && at.elapsed() < OVERLAP) {
+            draft["base"] = left.clone();
+        }
+    }
+    let result = client.mutation("drafts:save", args_of(&draft.to_string())).await;
+    if let (Ok(FunctionResult::Value(_)), Some(id), Some(base)) = (&result, id, named) {
+        last.insert(id, (base, crate::studio::base_of(draft), std::time::Instant::now()));
+    }
+    result
+}
+
 pub enum Cmd {
     SignIn,
     SignOut,
@@ -207,6 +229,7 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
         }
     }
     apply(&mut client, &session, &out).await;
+    let saves: Arc<Saves> = Arc::default();
 
     loop {
         // Renew a minute before the token runs out; retry soon when the last attempt found no network.
@@ -275,11 +298,12 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                             }
                         });
                     }
-                    Cmd::SaveDraft { draft, quiet } => {
+                    Cmd::SaveDraft { mut draft, quiet } => {
+                        let saves = saves.clone();
                         let mut client = client.clone();
                         let out = out.clone();
                         tokio::spawn(async move {
-                            match client.mutation("drafts:save", args_of(&draft.to_string())).await {
+                            match save_draft(&mut client, &mut draft, &saves).await {
                                 Ok(FunctionResult::Value(Value::String(id))) => {
                                     out.push(Event::DraftSaved(id, draft));
                                     if !quiet {
@@ -291,11 +315,12 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                             }
                         });
                     }
-                    Cmd::PublishDraft { draft, account_ids } => {
+                    Cmd::PublishDraft { mut draft, account_ids } => {
+                        let saves = saves.clone();
                         let mut client = client.clone();
                         let out = out.clone();
                         tokio::spawn(async move {
-                            let saved = client.mutation("drafts:save", args_of(&draft.to_string())).await;
+                            let saved = save_draft(&mut client, &mut draft, &saves).await;
                             let draft_id = match saved {
                                 Ok(FunctionResult::Value(Value::String(id))) => id,
                                 Ok(result) => return out.push(Event::Notice(failure(&result).unwrap_or_else(|| "The draft could not be saved.".into()))),
@@ -312,11 +337,12 @@ async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, snapshot: Arc<Mut
                             }
                         });
                     }
-                    Cmd::ScheduleDraft { draft, at } => {
+                    Cmd::ScheduleDraft { mut draft, at } => {
+                        let saves = saves.clone();
                         let mut client = client.clone();
                         let out = out.clone();
                         tokio::spawn(async move {
-                            let saved = client.mutation("drafts:save", args_of(&draft.to_string())).await;
+                            let saved = save_draft(&mut client, &mut draft, &saves).await;
                             let draft_id = match saved {
                                 Ok(FunctionResult::Value(Value::String(id))) => id,
                                 Ok(result) => return out.push(Event::Notice(failure(&result).unwrap_or_else(|| "The draft could not be saved.".into()))),

@@ -321,6 +321,21 @@ export default function DraftEditor() {
     }
   }
 
+  /**
+   * A piece's page can change its title and texts while it is open here. What goes out has to be what is on the screen, so
+   * when they differ the screen takes the new ones and nothing is sent. Answers the saved draft, or null.
+   */
+  async function asShown(savedId: Id<"drafts">) {
+    const fresh = (await convex.query(api.drafts.list, {})).find((draft) => draft._id === savedId);
+    if (!fresh) return null;
+    const texts = fresh.platformText;
+    const platforms = new Set([...Object.keys(texts), ...Object.keys(cleanOverrides)]);
+    if (!fresh.piece || ((fresh.title ?? "").trim() === title.trim() && [...platforms].every((platform) => (texts[platform] ?? "") === (cleanOverrides[platform] ?? "")))) return fresh;
+    setLoaded(false);
+    setError("This was changed on its page. Look it over, then try again.");
+    return null;
+  }
+
   async function scheduleAt(at: number) {
     setError(null);
     setBusy(true);
@@ -330,6 +345,7 @@ export default function DraftEditor() {
       return;
     }
     try {
+      if (!(await asShown(savedId))) return;
       await schedule({ draftId: savedId, at });
       setShowSchedule(false);
     } catch (cause) {
@@ -369,7 +385,7 @@ export default function DraftEditor() {
     setError(null);
     setBusy(true);
     const savedId = await persist();
-    const fresh = savedId ? (await convex.query(api.drafts.list, {})).find((draft) => draft._id === savedId) : undefined;
+    const fresh = savedId ? await asShown(savedId) : null;
     setBusy(false);
     if (!savedId || !fresh) return;
     const pending = fresh.targets.filter((target) => target.state !== "published");
@@ -392,7 +408,7 @@ export default function DraftEditor() {
           // connection the person may have closed it by then, and the page under it must stay.
           setError(null);
           setBusy(true);
-          void remove({ draftId }).then(
+          void remove({ draftId, ...(existing?.piece ? { withPiece: true } : {}) }).then(
             () => {
               if (navigation.isFocused()) router.back();
             },

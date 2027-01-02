@@ -82,6 +82,8 @@ pub struct DraftEdit {
     /// For a piece of the content library: its title and post texts when last opened or saved. Its page edits them too, and
     /// with these the server keeps what changed there meanwhile.
     pub base: Option<Json>,
+    /// Delete asks once more before it does it.
+    pub deleting: bool,
 }
 
 impl DraftEdit {
@@ -104,6 +106,7 @@ impl DraftEdit {
             editing: None,
             drop_over: false,
             base: None,
+            deleting: false,
         }
     }
 
