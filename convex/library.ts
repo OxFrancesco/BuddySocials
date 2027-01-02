@@ -1,13 +1,13 @@
 import { v, type Infer } from "convex/values";
 import { httpAction, internalMutation, internalQuery, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { settled } from "./drafts";
+import { removeFor, settled } from "./drafts";
 import { fileUrl } from "./lib/fileStore";
 import { allPieces, type Filed } from "./lib/pieces";
 import { claimUpload, newUpload } from "./media";
 import { MAX_COVER_BYTES, COVER_TYPE, MAX_DRAFT_MEDIA, MAX_DRAFT_TEXT, mediaKindOf } from "../shared/drafts";
 import { same } from "../shared/files";
-import { EDITABLE, FILE_PATH, MAX_NOTES, MAX_TITLE, STAGES, filesOf, validFileName, validSlug, type CatalogPiece, type Editable, type FileRole } from "../shared/library";
+import { EDITABLE, FILE_PATH, MAX_NOTES, MAX_TITLE, PIECE_KINDS, STAGES, filesOf, validFileName, validSlug, type CatalogPiece, type Editable, type FileRole } from "../shared/library";
 import { kindValidator, pieceValidator, releaseValidator, stageValidator } from "./validators";
 
 /**
@@ -77,7 +77,9 @@ const POSTED = ["title", "postX", "postLinkedin"] as const;
 
 function checkText(name: Editable, value: string): void {
   if (name === "title" && (value.trim().length === 0 || value.length > MAX_TITLE)) throw new Error(`A title has 1 to ${MAX_TITLE} characters.`);
+  if (name === "series" && (value.trim().length === 0 || value.length > MAX_TITLE)) throw new Error(`A series has 1 to ${MAX_TITLE} characters.`);
   if (name === "stage" && !(STAGES as readonly string[]).includes(value)) throw new Error("Unknown status.");
+  if (name === "kind" && !(PIECE_KINDS as readonly string[]).includes(value)) throw new Error("Unknown type.");
   const limit = name === "postX" || name === "postLinkedin" ? MAX_DRAFT_TEXT : MAX_NOTES;
   if (value.length > limit) throw new Error(`${name} holds up to ${limit} characters.`);
 }
@@ -85,7 +87,6 @@ function checkText(name: Editable, value: string): void {
 /** The page refuses a library with one piece it can't read, so these are its own rules. */
 function checkFacts(piece: CatalogPiece): void {
   const named = (value: string) => value.length > 0 && value.length <= MAX_TITLE;
-  if (!named(piece.series)) throw new Error("A piece needs a series.");
   if (!piece.downloads.every((download) => named(download.label))) throw new Error("Every download needs a label.");
   for (const { where, date, url } of piece.releases) {
     if (!named(where) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !url.startsWith("https://")) throw new Error("A release needs where, a date like 2027-01-02 and an https link.");
@@ -113,17 +114,19 @@ export const file = internalQuery({
 /**
  * Adds a piece with the files it names, each already uploaded: `receipts` holds what the upload answered, by file name.
  * A file another piece already has is shared with it, not stored again. The piece goes in as a draft for no account, so
- * nothing is sent or scheduled. A slug that exists is left alone.
+ * nothing is sent or scheduled. A slug that exists is left alone. It goes last, or `first`, which is where the page puts a
+ * new one.
  */
 export const add = internalMutation({
-  args: { owner: v.string(), piece: v.object(catalogArgs), receipts: v.record(v.string(), v.string()), mimeTypes: v.record(v.string(), v.string()) },
-  handler: async (ctx, { owner, piece, receipts, mimeTypes }) => {
+  args: { owner: v.string(), piece: v.object(catalogArgs), receipts: v.record(v.string(), v.string()), mimeTypes: v.record(v.string(), v.string()), first: v.optional(v.boolean()) },
+  handler: async (ctx, { owner, piece, receipts, mimeTypes, first: atTop = false }) => {
     if (!validSlug(piece.slug)) throw new Error("A piece needs a short name made of a-z, 0-9 and dashes.");
     if ((await findPiece(ctx, owner, piece.slug)) !== null) return { added: false };
     for (const name of EDITABLE) checkText(name, piece[name]);
     checkFacts(piece);
     const others = await allPieces(ctx, owner);
-    const position = Math.max(-1, ...others.map((other) => other.piece.position)) + 1;
+    const positions = others.map((other) => other.piece.position);
+    const position = atTop ? Math.min(1, ...positions) - 1 : Math.max(-1, ...positions) + 1;
     const shared = new Map(others.flatMap((other) => other.piece.files.map((held) => [held.name, held] as const)));
     const stored = new Map<string, { storageId: string; byteSize: number; mimeType: string }>();
     const files: Piece["files"] = [];
@@ -165,7 +168,7 @@ export const add = internalMutation({
       },
       createdAt: now,
       // Drafts are listed newest first, and the library has its own order.
-      updatedAt: now - position * 1000,
+      updatedAt: atTop ? now : now - position * 1000,
     });
     return { added: true };
   },
@@ -205,6 +208,8 @@ export const edit = internalMutation({
       platformText: Object.keys(texts).length > 0 ? texts : undefined,
       piece: {
         ...draft.piece,
+        series: next["series"] ?? draft.piece.series,
+        kind: (next["kind"] as Piece["kind"] | undefined) ?? draft.piece.kind,
         topic: next["topic"] ?? draft.piece.topic,
         hook: next["prompt"] ?? draft.piece.hook,
         notes: next["notes"] ?? draft.piece.notes,
@@ -213,6 +218,17 @@ export const edit = internalMutation({
       updatedAt: Date.now(),
     });
     return { status: "saved", piece: toCatalog((await findPiece(ctx, owner, slug))!) };
+  },
+});
+
+/** Deletes a piece with its notes and the files no other piece uses. What was already posted stays where it is. */
+export const remove = internalMutation({
+  args: { owner: v.string(), slug: v.string() },
+  handler: async (ctx, args) => {
+    const draft = await findPiece(ctx, args.owner, args.slug);
+    if (draft === null) return { removed: false };
+    await removeFor(ctx, args.owner, draft._id, true);
+    return { removed: true };
   },
 });
 
@@ -258,7 +274,7 @@ export const read = httpAction(async (ctx, request) => {
   return found === null ? answer({ error: "Not found." }, 404) : answer(found);
 });
 
-/** POST /library with an `action`: edit, upload (a link that takes one file), note (keeps an uploaded file) or add. */
+/** POST /library with an `action`: edit, upload (a link that takes one file), note (keeps an uploaded file), add or remove. */
 export const write = httpAction(async (ctx, request) => {
   const owner = await ownerFor(ctx, request);
   if (owner === null) return answer({ error: "Not found." }, 404);
@@ -275,6 +291,10 @@ export const write = httpAction(async (ctx, request) => {
     if (action === "upload") return answer({ url: await ctx.runMutation(internal.library.uploadLink, { owner }) });
     if (action === "add") return answer(await ctx.runMutation(internal.library.add, { ...(args as never as Omit<typeof internal.library.add._args, "owner">), owner }));
     if (action === "note") return answer(await ctx.runMutation(internal.library.addNoteFile, { ...(args as never as Omit<typeof internal.library.addNoteFile._args, "owner">), owner }));
+    if (action === "remove") {
+      const result = await ctx.runMutation(internal.library.remove, { ...(args as never as Omit<typeof internal.library.remove._args, "owner">), owner });
+      return answer(result, result.removed ? 200 : 404);
+    }
     if (action === "edit") {
       const result = await ctx.runMutation(internal.library.edit, { ...(args as never as Omit<typeof internal.library.edit._args, "owner">), owner });
       return answer(result, result.status === "missing" ? 404 : result.status === "conflict" ? 409 : result.status === "busy" ? 423 : 200);

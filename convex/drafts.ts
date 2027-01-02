@@ -349,7 +349,7 @@ export async function saveFor(
 }
 
 /** `withPiece` says the person was told that a piece takes its notes and files along. Apps from before pieces don't send it. */
-async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">, withPiece = false) {
+export async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">, withPiece = false) {
   const draft = await ctx.db.get("drafts", draftId);
   if (draft === null || draft.owner !== owner) return;
   if (draft.piece && !withPiece) throw new Error("This is in your content library, with its notes and files. Update the app to delete it.");

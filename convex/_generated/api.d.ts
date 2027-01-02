@@ -32,6 +32,7 @@ import type * as lib_agentWeb from "../lib/agentWeb.js";
 import type * as lib_connectErrors from "../lib/connectErrors.js";
 import type * as lib_fileStore from "../lib/fileStore.js";
 import type * as lib_owner from "../lib/owner.js";
+import type * as lib_pieces from "../lib/pieces.js";
 import type * as lib_postCounters from "../lib/postCounters.js";
 import type * as lib_postDigest from "../lib/postDigest.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
@@ -93,6 +94,7 @@ declare const fullApi: ApiFromModules<{
   "lib/connectErrors": typeof lib_connectErrors;
   "lib/fileStore": typeof lib_fileStore;
   "lib/owner": typeof lib_owner;
+  "lib/pieces": typeof lib_pieces;
   "lib/postCounters": typeof lib_postCounters;
   "lib/postDigest": typeof lib_postDigest;
   "lib/rateLimits": typeof lib_rateLimits;
