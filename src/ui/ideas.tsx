@@ -2,10 +2,10 @@ import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { Pressable, View } from "react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import Animated, { FadeIn } from "react-native-reanimated";
+import { KeyboardAwareScrollView, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
 import { ASK, KIND_LABEL, MAX_PRODUCTS, openRequests, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
 import { api } from "../../convex/_generated/api";
@@ -106,8 +106,12 @@ function SourcePost({ post, first }: { post: Trend["posts"][number]; first: bool
   );
 }
 
+/** The button that made the last request, so the panel that answers it never covers it. */
+type Pressed = RefObject<View | null>;
+
 /** Asks for one kind of post, and says so in place. Pressing it again offers to take the request back. */
-function RequestButton({ label, kind, product, trend, request }: { label: string; kind: AgentKind; product: Product; trend: Trend; request: AgentPost | undefined }) {
+function RequestButton({ label, kind, product, trend, request, pressed }: { label: string; kind: AgentKind; product: Product; trend: Trend; request: AgentPost | undefined; pressed: Pressed }) {
+  const self = useRef<View>(null);
   const make = useMutation(api.agent.make);
   const dismiss = useMutation(api.agent.dismiss);
   const [sending, setSending] = useState(false);
@@ -123,12 +127,13 @@ function RequestButton({ label, kind, product, trend, request }: { label: string
       ]);
       return;
     }
+    pressed.current = self.current;
     setSending(true);
     await attempt(make({ productId: product._id, trendId: trend._id, kind }));
     setSending(false);
   };
   return (
-    <View onLayout={(event) => (requested ? undefined : setWidth(event.nativeEvent.layout.width))} style={requested ? { minWidth: width } : undefined}>
+    <View ref={self} collapsable={false} onLayout={(event) => (requested ? undefined : setWidth(event.nativeEvent.layout.width))} style={requested ? { minWidth: width } : undefined}>
       <Button
         testID={`make-${kind}-${trend._id}`}
         variant={requested ? "ghost" : "grey"}
@@ -140,7 +145,7 @@ function RequestButton({ label, kind, product, trend, request }: { label: string
   );
 }
 
-function TrendCard({ product, trend, requests }: { product: Product; trend: Trend; requests: AgentPost[] }) {
+function TrendCard({ product, trend, requests, pressed }: { product: Product; trend: Trend; requests: AgentPost[]; pressed: Pressed }) {
   const c = useColors();
   const request = (kind: AgentKind) => requests.find((post) => post.kind === kind);
   return (
@@ -153,8 +158,8 @@ function TrendCard({ product, trend, requests }: { product: Product; trend: Tren
         ))}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <RequestButton label="Make images" kind="images" product={product} trend={trend} request={request("images")} />
-        <RequestButton label="Write posts" kind="text" product={product} trend={trend} request={request("text")} />
+        <RequestButton label="Make images" kind="images" product={product} trend={trend} request={request("images")} pressed={pressed} />
+        <RequestButton label="Write posts" kind="text" product={product} trend={trend} request={request("text")} pressed={pressed} />
       </View>
     </View>
   );
@@ -201,7 +206,8 @@ function MadePost({ post, title, first }: { post: AgentPost; title: string; firs
   );
 }
 
-function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[] }) {
+function ProductIdeas({ product, posts, pressed }: { product: Product; posts: AgentPost[]; pressed: Pressed }) {
+  const actions = useRef<View>(null);
   const search = useMutation(api.agent.findTrends);
   const remove = useMutation(api.agent.removeProduct);
   const again = useMutation(api.agent.addProduct);
@@ -230,15 +236,18 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
       {reading ? <Strong testID="agent-waiting">{ASK.product}</Strong> : null}
       {problem && !reading && !searching ? <Body tone="danger">{problem}</Body> : null}
       {product.trends.map((trend) => (
-        <TrendCard key={trend._id} product={product} trend={trend} requests={open.filter((post) => post.trendId === trend._id)} />
+        <TrendCard key={trend._id} product={product} trend={trend} requests={open.filter((post) => post.trendId === trend._id)} pressed={pressed} />
       ))}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <View ref={actions} collapsable={false} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {reading ? null : (
           <Button
             testID="find-trends"
             label={product.status === "failed" ? "Try again" : searching ? ASK.trends : ASK.again}
             disabled={searching}
-            onPress={() => void attempt(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
+            onPress={() => {
+              pressed.current = actions.current;
+              void attempt(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }));
+            }}
           />
         )}
         <Button testID="remove-product" variant="ghost" label="Remove" accessibilityLabel={`Remove ${name}`} onPress={confirmRemove} />
@@ -248,11 +257,12 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
 }
 
 /** Requests wait until the person's own agent is told about them, so this gives them the words to paste. It stands under the list, where it pushes nothing away. */
-function AskAgent() {
+function AskAgent({ onShown }: { onShown: (top: number) => void }) {
+  const self = useRef<View>(null);
   const c = useColors();
   const ground = useGround();
   return (
-    <Animated.View testID="ask-agent" entering={FadeInDown.duration(180)} style={{ gap: 8, paddingHorizontal: PAD, paddingTop: 12, paddingBottom: 12 + ground, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg }}>
+    <Animated.View ref={self} testID="ask-agent" entering={FadeIn.duration(180)} onLayout={() => self.current?.measureInWindow((_x, top) => onShown(top))} style={{ gap: 8, paddingHorizontal: PAD, paddingTop: 12, paddingBottom: 12 + ground, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg }}>
       <Body>{ASK.hint}</Body>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <CopyButton testID="copy-prompt" label={ASK.copy} text={ASK.prompt} />
@@ -267,13 +277,22 @@ export function Ideas({ visible }: { visible: boolean }) {
   const ground = useGround();
   const data = useQuery(api.agent.overview, visible ? {} : "skip");
   const [chosen, setChosen] = useState<string | null>(null);
+  const list = useRef<KeyboardAwareScrollViewRef>(null);
+  const offset = useRef(0);
+  const pressed = useRef<View>(null);
+  /** Scrolls only as far as the panel would cover the button that was just pressed. */
+  const uncover = (top: number) =>
+    pressed.current?.measureInWindow((_x, y, _width, height) => {
+      const covered = y + height + 12 - top;
+      if (covered > 0) list.current?.scrollTo({ y: offset.current + covered, animated: true });
+    });
   if (!visible || !data) return null;
   const product = data.products.find((item) => item._id === chosen) ?? data.products[0] ?? null;
   const adding = product === null || chosen === "new";
   const waiting = openRequests(data).length > 0;
   return (
     <>
-      <KeyboardAwareScrollView testID="ideas" bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: waiting ? 24 : 48 + ground, gap: 16, width: "100%", maxWidth: 600 }}>
+      <KeyboardAwareScrollView ref={list} testID="ideas" onScroll={(event) => void (offset.current = event.nativeEvent.contentOffset.y)} scrollEventThrottle={16} bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: waiting ? 24 : 48 + ground, gap: 16, width: "100%", maxWidth: 600 }}>
         {data.products.length > 0 ? (
           <Chips
             scroll
@@ -291,10 +310,10 @@ export function Ideas({ visible }: { visible: boolean }) {
         {adding ? (
           <AddProduct onAdded={setChosen} />
         ) : (
-          <ProductIdeas key={product._id} product={product} posts={data.posts.filter((post) => post.productId === product._id)} />
+          <ProductIdeas key={product._id} product={product} posts={data.posts.filter((post) => post.productId === product._id)} pressed={pressed} />
         )}
       </KeyboardAwareScrollView>
-      {waiting ? <AskAgent /> : null}
+      {waiting ? <AskAgent onShown={uncover} /> : null}
     </>
   );
 }
