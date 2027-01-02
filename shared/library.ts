@@ -47,7 +47,7 @@ export type CatalogPiece = {
 };
 
 /** The fields the page can change. */
-export const EDITABLE = ["title", "topic", "stage", "notes", "prompt", "postX", "postLinkedin"] as const;
+export const EDITABLE = ["title", "series", "kind", "topic", "stage", "notes", "prompt", "postX", "postLinkedin"] as const;
 export type Editable = (typeof EDITABLE)[number];
 
 const nameOf = (src: string) => (src.startsWith(FILE_PATH) ? src.slice(FILE_PATH.length) : null);

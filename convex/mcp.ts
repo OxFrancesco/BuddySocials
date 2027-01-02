@@ -266,7 +266,7 @@ function draftId(value: unknown): Id<"drafts"> {
 }
 
 /** A piece's fields as the tools name them, and as the library does. */
-const PIECE_TEXTS = { title: "title", topic: "topic", stage: "stage", notes: "notes", hook: "prompt", post_x: "postX", post_linkedin: "postLinkedin" } as const;
+const PIECE_TEXTS = { title: "title", series: "series", kind: "kind", topic: "topic", stage: "stage", notes: "notes", hook: "prompt", post_x: "postX", post_linkedin: "postLinkedin" } as const;
 
 function pieceFields(value: unknown, name: string): Record<string, string> {
   return Object.fromEntries(
@@ -278,6 +278,13 @@ function pieceFields(value: unknown, name: string): Record<string, string> {
 }
 
 const pieceView = ({ prompt, postX, postLinkedin, ...piece }: CatalogPiece) => ({ ...piece, hook: prompt, post_x: postX, post_linkedin: postLinkedin });
+
+/** The library shares a file by its name, so a new one must never stand in for an older one that happens to have the same. */
+async function refuseTaken(ctx: ActionCtx, owner: string, names: readonly string[]): Promise<void> {
+  for (const name of names) {
+    if ((await ctx.runQuery(internal.library.file, { owner, name })) !== null) throw new Error(`The library already has a file named ${name}. Rename yours.`);
+  }
+}
 
 /** A new piece from what an agent sent, with the receipt of each file by name. */
 function newPiece(args: Record<string, unknown>) {
@@ -691,12 +698,14 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
     }
     case "add_library_piece": {
       const made = newPiece(args);
+      const taken = (await ctx.runQuery(internal.library.list, { owner })).some((entry) => entry.slug === made.piece.slug);
+      if (!taken) await refuseTaken(ctx, owner, Object.keys(made.receipts));
       const { added } = await ctx.runMutation(internal.library.add, { owner, ...made });
       if (!added) throw new Error("A piece with that slug already exists, so nothing was added.");
       return { slug: made.piece.slug };
     }
     case "add_library_file":
-      if ((await ctx.runQuery(internal.library.file, { owner, name: field(args, "name") })) !== null) throw new Error("The library already has a file with that name. Rename yours.");
+      await refuseTaken(ctx, owner, [field(args, "name")]);
       await ctx.runMutation(internal.library.addNoteFile, { owner, slug: field(args, "slug"), name: field(args, "name"), receipt: field(args, "media_id") });
       return { link: FILE_PATH + field(args, "name") };
     case "get_library_file": {

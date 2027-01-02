@@ -71,6 +71,8 @@ const scheduledForProp = {
 
 const pieceTexts = {
   title: { type: "string" },
+  series: { type: "string" },
+  kind: { type: "string", enum: PIECE_KINDS },
   topic: { type: "string" },
   stage: { type: "string", enum: STAGES },
   notes: { type: "string" },
@@ -568,7 +570,7 @@ export const TOOLS: readonly Tool[] = [
     name: "edit_library_piece",
     annotations: WRITE,
     description:
-      "Changes a piece's title, topic, stage, notes, hook or texts. Leave out what stays. Pass in base what those fields said when you read them: if someone changed one since, nothing is saved. Only marks the stage, and posts nothing.",
+      "Changes a piece's title, series, kind, topic, stage, notes, hook or texts. Leave out what stays. Pass in base what those fields said when you read them: if someone changed one since, nothing is saved. Only marks the stage, and posts nothing.",
     inputSchema: {
       type: "object",
       properties: {
