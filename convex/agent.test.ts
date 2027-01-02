@@ -235,6 +235,7 @@ test("goals, comments, home screen, clean-up and connections work through the to
   expect((await tool("list_goals")).goals).toMatchObject([{ _id: goal_id, metric: "views", platform: "all", target: 2000, period: "week", repeat: true }]);
   await expect(tool("save_goal", { metric: "views", target: 5, period: "range" })).rejects.toThrow("A range needs start_day and end_day.");
   await tool("delete_goal", { goal_id });
+  await expect(tool("delete_goal", { goal_id })).rejects.toThrow("Goal not found.");
   expect((await tool("list_goals")).goals).toEqual([]);
 
   const ids = await t.run(async (ctx) => {
@@ -303,6 +304,12 @@ test("the content library can be planned and edited by an agent", async () => {
   expect(draft.piece).toBeUndefined();
   const change = { draft_id: draft._id, text: "", account_ids: [], title: "Lift-off" };
   await expect(tool("save_draft", change)).rejects.toThrow("Pass base");
+  await expect(tool("save_draft", { ...change, title: null, base: {} })).rejects.toThrow("Pass base");
+  // The files a piece came with can be kept or taken off, as in the apps.
+  const [slide] = (await tool("get_draft", { draft_id: draft._id })).media;
+  const { title: _title, ...same } = change;
+  await tool("save_draft", { ...same, media_ids: [slide.storageId] });
+  expect((await tool("get_draft", { draft_id: draft._id })).media).toHaveLength(1);
   await tool("save_draft", { ...change, base: { title: "Launch", platform_text: { x: "Hello" } } });
   // An old copy can't undo that.
   await expect(tool("save_draft", { ...change, title: "Launch day", base: { title: "Launch", platform_text: { x: "Hello" } } })).rejects.toThrow();
@@ -314,6 +321,17 @@ test("the content library can be planned and edited by an agent", async () => {
   await expect(stranger("edit_library_piece", { slug: "launch", changes: { stage: "draft" }, base: { stage: "ready" } })).rejects.toThrow("no piece");
   await tool("delete_draft", { draft_id: draft._id, with_library_piece: true });
   expect(await tool("list_library")).toEqual([]);
+});
+
+test("a library file is never swapped for another with the same name", async () => {
+  const { tool } = await setUp();
+  const receiptOf = async (type: string) => ((await (await fetch((await tool("create_media_upload")).upload_url, { method: "POST", headers: { "content-type": type }, body: PIXEL })).json()) as { storageId: string }).storageId;
+  await tool("add_library_piece", { slug: "launch", title: "Launch", kind: "carousel", series: "Month one", files: [{ name: "launch-1.png", role: "slide", media_id: await receiptOf("image/png"), text: "One" }] });
+  // A new file is never swapped for an older one with its name, and sharing one is said on purpose.
+  const twin = { slug: "twin", title: "Twin", kind: "carousel", series: "Month one" };
+  await expect(tool("add_library_piece", { ...twin, files: [{ name: "launch-1.png", role: "slide", media_id: await receiptOf("image/png"), text: "Mine" }] })).rejects.toThrow("already has a file named launch-1.png");
+  await tool("add_library_piece", { ...twin, files: [{ name: "launch-1.png", role: "slide", text: "Shared" }] });
+  await expect(tool("add_library_file", { slug: "twin", name: "launch-1.png", media_id: await receiptOf("image/png") })).rejects.toThrow("Rename yours");
 });
 
 test("a date that can't be counted never reaches the goals", async () => {
@@ -381,9 +399,9 @@ test("nobody can read or change what belongs to someone else", async () => {
     ["disconnect_account", { account_id: linkedin }],
     ["delete_all_my_data", { confirm_email: "me@test.dev" }],
     ["remove_request", { request_id: requestId }],
+    ["delete_goal", { goal_id }],
   ];
   for (const [name, args] of refused) expect(await stranger(name, args).then(() => `${name} worked`, () => "refused")).toBe("refused");
-  await stranger("delete_goal", { goal_id });
   expect(await stranger("get_ideas")).toEqual({ requests: [], products: [], posts: [] });
   expect(await t.run(async (ctx) => JSON.stringify([await ctx.db.query("products").take(9), await ctx.db.query("agentPosts").take(9), await ctx.db.query("goals").take(9), await ctx.db.query("comments").take(9), await ctx.db.query("accounts").take(9)]))).toBe(before);
   await expect(t.action(api.mcp.call, { name: "list_accounts", args: {} })).rejects.toThrow("Sign in to continue.");

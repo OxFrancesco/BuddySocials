@@ -170,6 +170,7 @@ test("nothing public or permanent happens without --yes", async () => {
 }, 30_000);
 
 test("mistakes are explained", async () => {
+  expect((await cli(["upload", home])).err).toContain("isn't a file.");
   expect((await cli(["lsit-drafts"])).err).toContain('There is no "lsit-drafts" command.');
   expect((await cli(["save-draft", "--text", "Hi"])).err).toContain("Missing --account-ids.");
   expect((await cli(["save-goal", "--target", "many", "--metric", "views"])).err).toContain("--target has to be a number.");

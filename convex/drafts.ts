@@ -349,9 +349,9 @@ export async function saveFor(
 }
 
 /** `withPiece` says the person was told that a piece takes its notes and files along. Apps from before pieces don't send it. */
-async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">, withPiece = false) {
+async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">, withPiece = false): Promise<boolean> {
   const draft = await ctx.db.get("drafts", draftId);
-  if (draft === null || draft.owner !== owner) return;
+  if (draft === null || draft.owner !== owner) return false;
   if (draft.piece && !withPiece) throw new Error("This is in your content library, with its notes and files. Update the app to delete it.");
   const deliveries = await ctx.db
     .query("draftDeliveries")
@@ -373,6 +373,7 @@ async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">,
     .take(5);
   for (const post of made) await ctx.db.delete("agentPosts", post._id);
   await ctx.db.delete("drafts", draftId);
+  return true;
 }
 
 /** Queues the draft for every account it hasn't reached yet (or only `onlyAccountIds` when provided). */

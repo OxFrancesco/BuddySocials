@@ -605,11 +605,11 @@ export const TOOLS: readonly Tool[] = [
             properties: {
               name: { type: "string", description: "Lower case, with its extension, such as launch-poster.jpg." },
               role: { type: "string", enum: FILE_ROLES, description: "wide and tall are the two cuts of a video. note is a file the notes link to." },
-              media_id: { type: "string", description: "The storageId the upload answered." },
+              media_id: { type: "string", description: "The storageId the upload answered. Leave it out to use a file the library already has under this name." },
               mime_type: { type: "string", description: "Needed for files that aren't pictures or videos, such as text/vtt or application/pdf." },
               text: { type: "string", description: "A slide's headline or a download's label." },
             },
-            required: ["name", "role", "media_id"],
+            required: ["name", "role"],
             additionalProperties: false,
           },
         },

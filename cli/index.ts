@@ -33,6 +33,7 @@ const TYPES: Record<string, string> = {
   ".gif": "image/gif",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
+  ".webm": "video/webm",
 };
 /** What the upload link takes. */
 const MAX_UPLOAD = 100 * 1024 * 1024;
@@ -98,8 +99,10 @@ function convert(name: string, property: Property, given: string[]): unknown {
 async function upload(server: string, path: string, any = false): Promise<{ media_id: string; file: string }> {
   const type = TYPES[extname(path).toLowerCase()] ?? (any ? "application/octet-stream" : undefined);
   if (!type) throw new Problem(`${path}: use a JPEG, PNG, WebP, GIF, MP4 or MOV file.`);
-  const size = statSync(path, { throwIfNoEntry: false })?.size;
-  if (size === undefined) throw new Problem(`${path} doesn't exist.`);
+  const found = statSync(path, { throwIfNoEntry: false });
+  if (found === undefined) throw new Problem(`${path} doesn't exist.`);
+  if (!found.isFile()) throw new Problem(`${path} isn't a file.`);
+  const { size } = found;
   if (size > MAX_UPLOAD) throw new Problem(`${basename(path)} is over 100 MB. Put it at a public link and use add-media-from-url.`);
   const { upload_url: url } = (await callTool(server, "create_media_upload", {})) as { upload_url: string };
   const response = await fetch(url, { method: "POST", headers: { "content-type": type }, body: readFileSync(path) });

@@ -213,10 +213,11 @@ async function updateFor(ctx: MutationCtx, owner: string, goalId: Id<"goals">, f
   await ctx.db.patch("goals", goalId, { ...fields, target: Math.round(fields.target) });
 }
 
-async function removeFor(ctx: MutationCtx, owner: string, goalId: Id<"goals">) {
+async function removeFor(ctx: MutationCtx, owner: string, goalId: Id<"goals">): Promise<boolean> {
   const goal = await ctx.db.get("goals", goalId);
-  if (goal === null || goal.owner !== owner) return;
+  if (goal === null || goal.owner !== owner) return false;
   await ctx.db.delete("goals", goalId);
+  return true;
 }
 
 export const create = mutation({

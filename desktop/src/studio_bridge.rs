@@ -410,6 +410,10 @@ async fn server_call(client: &mut ConvexClient, name: &str, args: &Json) -> Resu
     if APP_ONLY.contains(&name) {
         return Err("Only the person can do that, in BuddySocials under Accounts.".into());
     }
+    // A piece takes its notes and files along for good.
+    if name == "delete_draft" && args["with_library_piece"] == true {
+        return Err("Only the person can delete a piece of the content library, in BuddySocials.".into());
+    }
     let request = json!({ "name": name, "args": args }).to_string();
     let answer = client.action("mcp:call", backend::args_of(&request)).await.map_err(|_| "That didn't go through. Try again.".to_string())?;
     if let Some(error) = backend::failure(&answer) {
@@ -491,6 +495,11 @@ async fn call_tool(
             // Only the open draft's own values fill in what Claude left out. For another draft those fields stay as they are.
             let existing = existing.filter(|active| explicit_id.is_none() || active.id == explicit_id);
             let other = explicit_id.as_deref().filter(|_| existing.is_none());
+            // A piece's page edits it too. Only the open draft knows what its texts were, so another piece has to be opened first.
+            let is_piece = |id: &str| snap.drafts.as_array().into_iter().flatten().any(|draft| draft["_id"] == id && draft["piece"].is_object());
+            if other.is_some_and(is_piece) && (args.get("title").is_some() || args.get("platform_text").is_some()) {
+                return Err("That draft is in the content library. Open it first with studio_open_draft.".into());
+            }
             let accounts: Vec<String> = if let Some(arr) = args.get("account_ids").and_then(Json::as_array) {
                 arr.iter().filter_map(Json::as_str).map(str::to_string).collect()
             } else if let Some(active) = &existing {

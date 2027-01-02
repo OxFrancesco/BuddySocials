@@ -231,12 +231,16 @@ function ids(value: unknown): Id<"accounts">[] {
   return value as Id<"accounts">[];
 }
 
-/** Registers each named upload for this owner and returns the IDs, or undefined when none were given. */
-async function media(ctx: ActionCtx, owner: string, value: unknown): Promise<string[] | undefined> {
+/** Registers each named upload for this owner and returns the IDs, or undefined when none were given. `held` are files the draft already has. */
+async function media(ctx: ActionCtx, owner: string, value: unknown, held: readonly string[] = []): Promise<string[] | undefined> {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) throw new Error("media_ids must be a list of media IDs.");
   const ids: string[] = [];
   for (const storageId of value as string[]) {
+    if (held.includes(storageId)) {
+      ids.push(storageId);
+      continue;
+    }
     try {
       const file = await ctx.runMutation(internal.media.attachInternal, { owner, storageId });
       ids.push(file.storageId);
@@ -280,7 +284,7 @@ function newPiece(args: Record<string, unknown>) {
   const optional = (name: string) => (args[name] === undefined ? "" : field(args, name));
   const files = list(args["files"] ?? [], "files", (value) => {
     const file = object(value, "Each file");
-    return { name: field(file, "name"), role: oneOf(file["role"], "role", FILE_ROLES), receipt: field(file, "media_id"), text: file["text"] === undefined ? "" : field(file, "text"), mimeType: file["mime_type"] === undefined ? null : field(file, "mime_type") };
+    return { name: field(file, "name"), role: oneOf(file["role"], "role", FILE_ROLES), receipt: file["media_id"] === undefined ? null : field(file, "media_id"), text: file["text"] === undefined ? "" : field(file, "text"), mimeType: file["mime_type"] === undefined ? null : field(file, "mime_type") };
   });
   const single = (role: "poster" | "wide" | "tall" | "captions") => {
     const found = files.filter((file) => file.role === role);
@@ -312,7 +316,7 @@ function newPiece(args: Record<string, unknown>) {
         return { where: field(release, "where"), date: field(release, "date"), url: field(release, "url") };
       }),
     },
-    receipts: Object.fromEntries(files.map((file) => [file.name, file.receipt])),
+    receipts: Object.fromEntries(files.flatMap((file) => (file.receipt ? [[file.name, file.receipt]] : []))),
     mimeTypes: Object.fromEntries(files.flatMap((file) => (file.mimeType ? [[file.name, file.mimeType]] : []))),
   };
 }
@@ -340,12 +344,12 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       const youtubeVisibility = optionalYoutubeVisibility(args["youtube_visibility"]);
       const scheduledFor = parseTimestamp(args["scheduled_for"]);
       const base = args["base"] === undefined ? undefined : object(args["base"], "base");
-      if (args["draft_id"] !== undefined && base === undefined && (title !== undefined || platformText !== undefined)) {
-        const current = await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: draftId(args["draft_id"]) });
-        // Its page edits it too, and an old copy must not undo that.
-        if (current?.piece) throw new Error("This draft is in the content library. Pass base with the title and platform_text you read from get_draft.");
+      const current = args["draft_id"] === undefined ? null : await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: draftId(args["draft_id"]) });
+      // Its page edits it too, and an old copy must not undo that.
+      if (current?.piece && ((title !== undefined && base?.["title"] === undefined) || (platformText !== undefined && base?.["platform_text"] === undefined))) {
+        throw new Error("This draft is in the content library. Pass base with the title and platform_text you read from get_draft.");
       }
-      const attached = await media(ctx, owner, args["media_ids"]);
+      const attached = await media(ctx, owner, args["media_ids"], current?.media.map((item) => item.storageId));
       const id = await ctx.runMutation(internal.drafts.saveInternal, {
         owner,
         ...(title !== undefined ? { title } : {}),
@@ -371,7 +375,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       if (!withPiece && (await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: id }))?.piece) {
         throw new Error("Nothing was deleted. This draft is in the content library, and its notes and files would go too. If the person wants that, pass with_library_piece true.");
       }
-      await ctx.runMutation(internal.drafts.removeInternal, { owner, draftId: id, ...(withPiece ? { withPiece } : {}) });
+      if (!(await ctx.runMutation(internal.drafts.removeInternal, { owner, draftId: id, ...(withPiece ? { withPiece } : {}) }))) throw new Error("Draft not found.");
       return { deleted: true };
     }
     case "schedule_draft": {
@@ -392,6 +396,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
         draftId: draftId(args["draft_id"]),
         ...(only ? { accountIds: only } : {}),
       });
+      if (queued === 0) throw new Error("Nothing was sent: this draft is already out, or on its way, on every account you named.");
       return { queued, note: "Publishing runs in the background. Call list_drafts or get_draft to see the result on each platform." };
     }
     case "publish_post": {
@@ -512,7 +517,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       };
     }
     case "delete_goal":
-      await ctx.runMutation(internal.goals.removeInternal, { owner, goalId: id<"goals">(args, "goal_id") });
+      if (!(await ctx.runMutation(internal.goals.removeInternal, { owner, goalId: id<"goals">(args, "goal_id") }))) throw new Error("Goal not found.");
       return { deleted: true };
     case "sync_accounts":
       return await ctx.runMutation(internal.accounts.syncNowInternal, { owner, accountId: optionalId<"accounts">(args, "account_id") });
@@ -691,6 +696,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       return { slug: made.piece.slug };
     }
     case "add_library_file":
+      if ((await ctx.runQuery(internal.library.file, { owner, name: field(args, "name") })) !== null) throw new Error("The library already has a file with that name. Rename yours.");
       await ctx.runMutation(internal.library.addNoteFile, { owner, slug: field(args, "slug"), name: field(args, "name"), receipt: field(args, "media_id") });
       return { link: FILE_PATH + field(args, "name") };
     case "get_library_file": {

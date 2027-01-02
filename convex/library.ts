@@ -131,6 +131,8 @@ export const add = internalMutation({
       let held = stored.get(wanted.name);
       if (held === undefined) {
         const other = shared.get(wanted.name);
+        // A new file is never swapped for an older one that happens to have its name.
+        if (other && receipts[wanted.name]) throw new Error(`The library already has a file named ${wanted.name}. Rename yours.`);
         const uploaded = !other && receipts[wanted.name] ? await claimUpload(ctx, owner, receipts[wanted.name]!) : null;
         if (!other && uploaded === null) throw new Error(`${wanted.name} hasn't been uploaded.`);
         held = other
