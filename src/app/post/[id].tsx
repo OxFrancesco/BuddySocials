@@ -6,6 +6,7 @@ import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { isHiddenVideo } from "@shared/drafts";
 import { compact, durationLabel, grouped, relativeTime } from "@shared/format";
 import { NATIVE_POST_METRICS } from "@shared/metrics";
 import { PLATFORM_LABEL } from "@shared/platforms";
@@ -100,8 +101,7 @@ export default function PostScreen() {
     .filter((metric): metric is typeof metric & { value: number } => typeof metric.value === "number" && metric.value > 0);
   // A video sent from here starts unlisted unless its draft said otherwise, and its draft is no longer in Drafts.
   const hidden = drafts
-    ?.filter((draft) => draft.youtubeVisibility !== "public")
-    .flatMap((draft) => draft.targets)
+    ?.flatMap((draft) => draft.targets.filter((target) => isHiddenVideo(target, draft)))
     .find((target) => target.accountId === post.accountId && target.platformPostId !== null && post.permalink?.includes(target.platformPostId));
   const makePublic = (videoId: string) => {
     setVisibility("changing");

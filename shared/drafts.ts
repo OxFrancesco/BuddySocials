@@ -151,6 +151,10 @@ function videoOnlyIssues(platform: Platform, media: readonly DraftMediaInfo[]): 
 export const isOut = (draft: { status: string; targets: readonly { state: string | null }[] }) =>
   draft.status === "published" && draft.targets.every((target) => target.state === "published");
 
+/** A video sent to YouTube that isn't public yet. Servers from before January 2027 only know what its draft asked for. */
+export const isHiddenVideo = (target: { platform: Platform; state: string | null; platformPostId: string | null; youtubeVisibility?: YoutubeVisibility | null }, draft: { youtubeVisibility: YoutubeVisibility }) =>
+  target.platform === "youtube" && target.state === "published" && target.platformPostId !== null && (target.youtubeVisibility ?? draft.youtubeVisibility) !== "public";
+
 /** What stops an account from posting anything at all. Empty means it can post. */
 export function accountIssues(account: AccountForPosting, { permissions = true }: { permissions?: boolean } = {}): string[] {
   const label = PLATFORM_LABEL[account.platform];

@@ -100,6 +100,8 @@ async function hydrateDraft(ctx: QueryCtx, draft: Doc<"drafts">, accounts: Doc<"
         state: current?.state ?? null,
         permalink: delivery?.permalink ?? null,
         platformPostId: delivery?.platformPostId ?? null,
+        /** What the video sent to this account is on YouTube now. Null for everything else. */
+        youtubeVisibility: account.platform === "youtube" && delivery?.platformPostId ? (delivery.youtubeVisibility ?? draft.youtubeVisibility ?? YOUTUBE_VISIBILITY) : null,
         error: current?.error ?? null,
       },
     ];
@@ -549,6 +551,7 @@ export const recordDelivery = internalMutation({
     state: v.union(v.literal("sending"), v.literal("published"), v.literal("failed")),
     permalink: v.optional(v.string()),
     platformPostId: v.optional(v.string()),
+    youtubeVisibility: v.optional(youtubeVisibilityValidator),
     error: v.optional(v.string()),
   },
   handler: async (ctx, { deliveryId, ...fields }) => {
@@ -562,7 +565,7 @@ export const recordDelivery = internalMutation({
   },
 });
 
-/** Keeps a draft's visibility in step with its YouTube video, so "Make Public" goes away once it is. */
+/** Notes what a video sent from here is on YouTube now, so "Make Public" goes away once it is. */
 export const recordVisibility = internalMutation({
   args: { accountId: v.id("accounts"), videoId: v.string(), visibility: youtubeVisibilityValidator },
   handler: async (ctx, args) => {
@@ -579,8 +582,9 @@ export const recordVisibility = internalMutation({
         .query("draftDeliveries")
         .withIndex("by_draft", (q) => q.eq("draftId", draft._id))
         .take(40);
-      if (!deliveries.some((delivery) => delivery.accountId === args.accountId && delivery.platformPostId === args.videoId)) continue;
-      await ctx.db.patch("drafts", draft._id, { youtubeVisibility: args.visibility });
+      const sent = deliveries.find((delivery) => delivery.accountId === args.accountId && delivery.platformPostId === args.videoId);
+      if (!sent) continue;
+      await ctx.db.patch("draftDeliveries", sent._id, { youtubeVisibility: args.visibility });
       return;
     }
   },

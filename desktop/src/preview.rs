@@ -293,7 +293,7 @@ fn standing(target: &Json, visibility: &str) -> (String, bool) {
     match target["state"].as_str() {
         Some("published") => (
             match platform {
-                "youtube" => format!("On YouTube ({visibility})"),
+                "youtube" => format!("On YouTube ({})", target["youtubeVisibility"].as_str().unwrap_or(visibility)),
                 "tiktok" => "In your TikTok inbox".to_string(),
                 _ => "Posted".to_string(),
             },
@@ -517,6 +517,11 @@ fn group(s: &App, draft: &Json) -> El {
 /// Out on every account it was meant for. Mirrors `isOut` in shared/drafts.ts.
 pub fn is_out(draft: &Json) -> bool {
     draft["status"] == "published" && draft["targets"].as_array().into_iter().flatten().all(|target| target["state"] == "published")
+}
+
+/// A video sent to YouTube that isn't public yet. Mirrors `isHiddenVideo` in shared/drafts.ts.
+pub fn is_hidden_video(target: &Json, asked: &str) -> bool {
+    target["platform"] == "youtube" && target["state"] == "published" && target["platformPostId"].is_string() && target["youtubeVisibility"].as_str().unwrap_or(asked) != "public"
 }
 
 /// Every draft that still has somewhere to go. What went out everywhere is under Published.

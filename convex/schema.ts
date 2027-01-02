@@ -278,6 +278,8 @@ export default defineSchema({
     state: v.union(v.literal("queued"), v.literal("sending"), v.literal("published"), v.literal("failed")),
     permalink: v.optional(v.string()),
     platformPostId: v.optional(v.string()),
+    /** What this video is on YouTube now. Rows from before January 2027 lack it and go by their draft. */
+    youtubeVisibility: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
     error: v.optional(v.string()),
     updatedAt: v.number(),
   }).index("by_draft", ["draftId"]),
