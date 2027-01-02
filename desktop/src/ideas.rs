@@ -15,7 +15,6 @@ const ASK_POST: &str = "Draft requested";
 const ASK_TAPPED: &str = "Requested";
 const ASK_ADD: &str = "Add product";
 const ASK_AGAIN: &str = "Request new trends";
-const ASK_HINT: &str = "Ask your agent to pick up what is waiting.";
 const ASK_COPY: &str = "Copy prompt";
 const ASK_PROMPT: &str = "Call the BuddySocials get_ideas tool and complete everything that is waiting. Save everything you make as drafts in BuddySocials and do not publish anything.";
 
@@ -99,20 +98,27 @@ fn source(index: usize, trend: &str, post: &Json) -> El {
 
 fn trend_card(product_id: &str, trend: &Json, posts: &[&Json]) -> El {
     let id = trend["_id"].as_str().unwrap_or("").to_string();
-    let making = |kind: &str| posts.iter().any(|post| post["trendId"] == trend["_id"] && post["kind"] == kind && post["state"] == "making");
+    // A request shows on its own button, so nothing on the page moves when it is pressed.
+    let request = |kind: &str| posts.iter().find(|post| post["trendId"] == trend["_id"] && post["kind"] == kind && post["state"] == "making").and_then(|post| post["_id"].as_str());
     let mut sources = col();
     for (index, post) in list(trend, "posts").iter().enumerate() {
         sources = sources.child(source(index, &id, post));
     }
     let mut actions = row().gap(12.0);
     for (kind, label) in [("images", "Make images"), ("text", "Write posts")] {
-        let working = making(kind);
-        let mut button = ui::button(format!("make-{kind}-{id}"), if working { ASK_TAPPED } else { label }, if working { ui::Kind::Ghost } else { ui::Kind::Outline });
-        if !working {
-            let args = json!({ "productId": product_id, "trendId": id, "kind": kind });
-            button = button.on_press(move |s: &mut App| s.mutate("agent:make", args.clone()));
+        if let Some(asked) = request(kind) {
+            let asked = asked.to_string();
+            actions = actions.child(
+                row()
+                    .gap(4.0)
+                    .center_y()
+                    .child(text(ASK_TAPPED).font(theme::mono(12.0)).color(theme::DIM))
+                    .child(ui::button(format!("cancel-{asked}"), "Cancel", ui::Kind::Ghost).on_press(move |s: &mut App| s.mutate("agent:dismiss", json!({ "agentPostId": asked })))),
+            );
+            continue;
         }
-        actions = actions.child(button);
+        let args = json!({ "productId": product_id, "trendId": id, "kind": kind });
+        actions = actions.child(ui::button(format!("make-{kind}-{id}"), label, ui::Kind::Outline).on_press(move |s: &mut App| s.mutate("agent:make", args.clone())));
     }
     col()
         .key(format!("trend-{id}"))
@@ -171,24 +177,20 @@ fn product_view(s: &App, data: &Json, product: &Json) -> El {
     if let Some(summary) = product["summary"].as_str() {
         view = view.child(text(summary.to_string()).font(theme::mono(14.0)).color(theme::FG).wrap());
     }
-    if !posts.is_empty() {
+    let listed: Vec<&Json> = posts.iter().copied().filter(|post| post["state"] != "making" || !list(product, "trends").iter().any(|trend| trend["_id"] == post["trendId"])).collect();
+    if !listed.is_empty() {
         let mut rows = col();
-        for post in &posts {
+        for post in &listed {
             rows = rows.child(made(product, post));
         }
         view = view.child(rows);
     }
-    let waiting = if product["status"] == "reading" {
-        Some(ASK_PRODUCT)
-    } else if product["searchingSince"].is_number() {
-        Some(ASK_TRENDS)
-    } else {
-        None
-    };
+    let reading = product["status"] == "reading";
+    let searching = !reading && product["searchingSince"].is_number();
     let failed = product["status"] == "failed";
-    if let Some(waiting) = waiting {
-        view = view.child(text(waiting).key("agent-waiting").font(theme::mono(13.0)).color(theme::DIM));
-    } else if let Some(problem) = product[if failed { "error" } else { "trendsError" }].as_str() {
+    if reading {
+        view = view.child(text(ASK_PRODUCT).key("agent-waiting").font(theme::mono(13.0)).color(theme::DIM));
+    } else if let (false, Some(problem)) = (searching, product[if failed { "error" } else { "trendsError" }].as_str()) {
         view = view.child(text(problem.to_string()).font(theme::mono(13.0)).color(theme::coral()).wrap());
     }
     let mut trends = row().gap(16.0).flex_wrap().items_start();
@@ -196,9 +198,11 @@ fn product_view(s: &App, data: &Json, product: &Json) -> El {
         trends = trends.child(trend_card(&id, trend, &posts));
     }
     view = view.child(trends);
-    let mut actions = row().gap(12.0);
-    if waiting.is_some() {
+    let mut actions = row().gap(12.0).center_y();
+    if reading {
         // Nothing to ask for until this ends, but a wrong link can still be removed.
+    } else if searching {
+        actions = actions.child(text(ASK_TRENDS).key("agent-waiting").font(theme::mono(12.0)).color(theme::DIM));
     } else if failed {
         let url = product["url"].as_str().unwrap_or("").to_string();
         actions = actions.child(ui::button("retry-product", "Try again", ui::Kind::Outline).on_press(move |s: &mut App| s.mutate("agent:addProduct", json!({ "url": url }))));
@@ -237,7 +241,7 @@ fn ask_agent(s: &App) -> El {
         tx.copy(ASK_PROMPT.to_string());
         s.notice = Some("Copied.".into());
     }));
-    col().key("ask-agent").px(24.0).gap(12.0).child(text(ASK_HINT).font(theme::mono(13.0)).color(theme::FG).wrap()).child(actions)
+    actions.key("ask-agent")
 }
 
 pub fn view(s: &App, switch: El) -> El {
@@ -265,11 +269,10 @@ pub fn view(s: &App, switch: El) -> El {
         Some(product) if !adding => product_view(s, data, product),
         _ => add_form(s),
     };
-    let mut body = col().pt(8.0).pb(32.0).gap(24.0);
     if waiting(data) {
-        body = body.child(ask_agent(s));
+        bar = bar.child(ask_agent(s));
     }
-    ui::page("ideas", Some(bar), body.child(content))
+    ui::page("ideas", Some(bar), col().pt(8.0).pb(32.0).child(content))
 }
 
 /// Made-up data for the headless scene.

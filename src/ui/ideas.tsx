@@ -4,6 +4,7 @@ import * as WebBrowser from "expo-web-browser";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { ASK, KIND_LABEL, MAX_PRODUCTS, openRequests, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
@@ -105,16 +106,43 @@ function SourcePost({ post, first }: { post: Trend["posts"][number]; first: bool
   );
 }
 
-function TrendCard({ product, trend, making }: { product: Product; trend: Trend; making: AgentKind[] }) {
-  const c = useColors();
+/** Asks for one kind of post, and says so in place. Pressing it again offers to take the request back. */
+function RequestButton({ label, kind, product, trend, request }: { label: string; kind: AgentKind; product: Product; trend: Trend; request: AgentPost | undefined }) {
   const make = useMutation(api.agent.make);
-  const [asked, setAsked] = useState<AgentKind | null>(null);
-  const start = async (kind: AgentKind) => {
-    setAsked(kind);
+  const dismiss = useMutation(api.agent.dismiss);
+  const [sending, setSending] = useState(false);
+  // Keeps its width under the shorter word, so the button beside it stays put.
+  const [width, setWidth] = useState(0);
+  const requested = sending || request !== undefined;
+  const press = async () => {
+    if (sending) return;
+    if (request) {
+      ask("Cancel this request?", undefined, [
+        { text: "Keep", style: "cancel" },
+        { text: "Cancel request", style: "destructive", onPress: () => void attempt(dismiss({ agentPostId: request._id })) },
+      ]);
+      return;
+    }
+    setSending(true);
     await attempt(make({ productId: product._id, trendId: trend._id, kind }));
-    setAsked(null);
+    setSending(false);
   };
-  const busy = (kind: AgentKind) => asked === kind || making.includes(kind);
+  return (
+    <View onLayout={(event) => (requested ? undefined : setWidth(event.nativeEvent.layout.width))} style={requested ? { minWidth: width } : undefined}>
+      <Button
+        testID={`make-${kind}-${trend._id}`}
+        variant={requested ? "ghost" : "grey"}
+        label={requested ? ASK.tapped : label}
+        accessibilityLabel={requested ? `${label}, ${ASK.tapped}` : label}
+        onPress={() => void press()}
+      />
+    </View>
+  );
+}
+
+function TrendCard({ product, trend, requests }: { product: Product; trend: Trend; requests: AgentPost[] }) {
+  const c = useColors();
+  const request = (kind: AgentKind) => requests.find((post) => post.kind === kind);
   return (
     <View testID={`trend-${trend._id}`} style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 24, gap: 10 }}>
       <Display size={22}>{trend.title}</Display>
@@ -125,8 +153,8 @@ function TrendCard({ product, trend, making }: { product: Product; trend: Trend;
         ))}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button testID={`make-images-${trend._id}`} label={busy("images") ? ASK.tapped : "Make images"} disabled={busy("images")} onPress={() => void start("images")} />
-        <Button testID={`make-text-${trend._id}`} label={busy("text") ? ASK.tapped : "Write posts"} disabled={busy("text")} onPress={() => void start("text")} />
+        <RequestButton label="Make images" kind="images" product={product} trend={trend} request={request("images")} />
+        <RequestButton label="Write posts" kind="text" product={product} trend={trend} request={request("text")} />
       </View>
     </View>
   );
@@ -183,28 +211,33 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => void attempt(remove({ productId: product._id })) },
     ]);
-  const waiting = product.status === "reading" ? ASK.product : product.searchingSince !== null ? ASK.trends : null;
+  const reading = product.status === "reading";
+  const searching = !reading && product.searchingSince !== null;
+  // A request made on a trend shows on that trend's own button, so nothing moves when it is pressed.
+  const open = posts.filter((post) => post.state === "making");
+  const listed = posts.filter((post) => post.state !== "making" || !product.trends.some((trend) => trend._id === post.trendId));
   const problem = product.status === "failed" ? product.error : product.trendsError;
   return (
     <View style={{ gap: 20 }}>
       {product.summary ? <Body tone="soft">{product.summary}</Body> : null}
-      {posts.length > 0 ? (
+      {listed.length > 0 ? (
         <View>
-          {posts.map((post, index) => (
+          {listed.map((post, index) => (
             <MadePost key={post._id} first={index === 0} post={post} title={product.trends.find((trend) => trend._id === post.trendId)?.title ?? name} />
           ))}
         </View>
       ) : null}
-      {waiting ? <Strong testID="agent-waiting">{waiting}</Strong> : null}
-      {problem && !waiting ? <Body tone="danger">{problem}</Body> : null}
+      {reading ? <Strong testID="agent-waiting">{ASK.product}</Strong> : null}
+      {problem && !reading && !searching ? <Body tone="danger">{problem}</Body> : null}
       {product.trends.map((trend) => (
-        <TrendCard key={trend._id} product={product} trend={trend} making={posts.filter((post) => post.trendId === trend._id && post.state === "making").map((post) => post.kind)} />
+        <TrendCard key={trend._id} product={product} trend={trend} requests={open.filter((post) => post.trendId === trend._id)} />
       ))}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {waiting ? null : (
+        {reading ? null : (
           <Button
             testID="find-trends"
-            label={product.status === "failed" ? "Try again" : ASK.again}
+            label={product.status === "failed" ? "Try again" : searching ? ASK.trends : ASK.again}
+            disabled={searching}
             onPress={() => void attempt(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
           />
         )}
@@ -214,17 +247,18 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
   );
 }
 
-/** Requests wait until the person's own agent is told about them, so this gives them the words to paste. */
+/** Requests wait until the person's own agent is told about them, so this gives them the words to paste. It stands under the list, where it pushes nothing away. */
 function AskAgent() {
   const c = useColors();
+  const ground = useGround();
   return (
-    <View testID="ask-agent" style={{ gap: 12, paddingBottom: 20, borderBottomWidth: 1, borderBottomColor: c.border }}>
+    <Animated.View testID="ask-agent" entering={FadeInDown.duration(180)} style={{ gap: 8, paddingHorizontal: PAD, paddingTop: 12, paddingBottom: 12 + ground, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg }}>
       <Body>{ASK.hint}</Body>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <CopyButton testID="copy-prompt" label={ASK.copy} text={ASK.prompt} />
         <Button testID="ideas-add-mcp" variant="ghost" label="Add MCP" onPress={() => router.push("/mcp")} />
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -236,28 +270,31 @@ export function Ideas({ visible }: { visible: boolean }) {
   if (!visible || !data) return null;
   const product = data.products.find((item) => item._id === chosen) ?? data.products[0] ?? null;
   const adding = product === null || chosen === "new";
+  const waiting = openRequests(data).length > 0;
   return (
-    <KeyboardAwareScrollView testID="ideas" bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: 48 + ground, gap: 16, width: "100%", maxWidth: 600 }}>
-      {data.products.length > 0 ? (
-        <Chips
-          scroll
-          bleed={PAD}
-          label="Product"
-          testIDPrefix="product"
-          options={[
-            ...data.products.map((item) => ({ value: item._id as string, label: item.name ?? hostOf(item.url) })),
-            ...(data.products.length < MAX_PRODUCTS ? [{ value: "new", label: "Add" }] : []),
-          ]}
-          value={adding ? "new" : product._id}
-          onChange={setChosen}
-        />
-      ) : null}
-      {openRequests(data).length > 0 ? <AskAgent /> : null}
-      {adding ? (
-        <AddProduct onAdded={setChosen} />
-      ) : (
-        <ProductIdeas key={product._id} product={product} posts={data.posts.filter((post) => post.productId === product._id)} />
-      )}
-    </KeyboardAwareScrollView>
+    <>
+      <KeyboardAwareScrollView testID="ideas" bottomOffset={24} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: waiting ? 24 : 48 + ground, gap: 16, width: "100%", maxWidth: 600 }}>
+        {data.products.length > 0 ? (
+          <Chips
+            scroll
+            bleed={PAD}
+            label="Product"
+            testIDPrefix="product"
+            options={[
+              ...data.products.map((item) => ({ value: item._id as string, label: item.name ?? hostOf(item.url) })),
+              ...(data.products.length < MAX_PRODUCTS ? [{ value: "new", label: "Add" }] : []),
+            ]}
+            value={adding ? "new" : product._id}
+            onChange={setChosen}
+          />
+        ) : null}
+        {adding ? (
+          <AddProduct onAdded={setChosen} />
+        ) : (
+          <ProductIdeas key={product._id} product={product} posts={data.posts.filter((post) => post.productId === product._id)} />
+        )}
+      </KeyboardAwareScrollView>
+      {waiting ? <AskAgent /> : null}
+    </>
   );
 }
