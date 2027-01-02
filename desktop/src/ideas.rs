@@ -10,14 +10,14 @@ use crate::{App, Tab, fmt, pages, studio, theme, ui};
 const MAX_PRODUCTS: usize = 5;
 /// What the app says while a request waits for the person's agent. Matches `ASK` in `shared/agent.ts`.
 const ASK_PRODUCT: &str = "@@A1";
-const ASK_TRENDS: &str = "@@A2";
-const ASK_POST: &str = "@@A3";
-const ASK_TAPPED: &str = "@@A4";
-const ASK_ADD: &str = "@@A5";
-const ASK_AGAIN: &str = "@@A6";
-const ASK_HINT: &str = "@@A7";
-const ASK_COPY: &str = "@@A8";
-const ASK_PROMPT: &str = "@@A9";
+const ASK_TRENDS: &str = "Waiting for trends";
+const ASK_POST: &str = "Draft requested";
+const ASK_TAPPED: &str = "Requested";
+const ASK_ADD: &str = "Add product";
+const ASK_AGAIN: &str = "Request new trends";
+const ASK_HINT: &str = "Ask your agent to pick up what is waiting.";
+const ASK_COPY: &str = "Copy prompt";
+const ASK_PROMPT: &str = "Call the BuddySocials get_ideas tool and complete everything that is waiting. Save everything you make as drafts in BuddySocials and do not publish anything.";
 
 /// Whether anything the person asked for is still waiting for an agent.
 fn waiting(data: &Json) -> bool {

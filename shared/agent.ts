@@ -102,14 +102,14 @@ export const WRITING_GUIDE = {
 /** What the app says while a request waits. The desktop app repeats these in ideas.rs. */
 export const ASK = {
   product: "@@A1",
-  trends: "@@A2",
-  post: "@@A3",
-  tapped: "@@A4",
-  add: "@@A5",
-  again: "@@A6",
-  hint: "@@A7",
-  copy: "@@A8",
-  prompt: "@@A9",
+  trends: "Waiting for trends",
+  post: "Draft requested",
+  tapped: "Requested",
+  add: "Add product",
+  again: "Request new trends",
+  hint: "Ask your agent to pick up what is waiting.",
+  copy: "Copy prompt",
+  prompt: "Call the BuddySocials get_ideas tool and complete everything that is waiting. Save everything you make as drafts in BuddySocials and do not publish anything.",
 } as const;
 
 /** A public web page address, tidied, or null when it isn't one. */
