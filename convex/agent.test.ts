@@ -121,8 +121,8 @@ test("what someone asks for in the app reaches their agent, and its post waits a
 
   await me.mutation(api.drafts.remove, { draftId: draft!._id });
   expect((await me.query(api.agent.overview, {}))!.posts).toEqual([]);
-  // Nothing was sent to an AI model or a search service.
-  expect([...new Set(asked.map((url) => new URL(url).host))].sort()).toEqual(["cdn.jsdelivr.net", "files.test"]);
+  // Nothing was sent to an AI model or a search service. The slides' font may come from its CDN.
+  expect([...new Set(asked.map((url) => new URL(url).host))].filter((host) => host !== "cdn.jsdelivr.net")).toEqual(["files.test"]);
 });
 
 test("an agent can start from its own conversation, and says why when it can't help", async () => {

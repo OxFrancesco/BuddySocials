@@ -53,7 +53,7 @@ async function alone<T>(work: () => Promise<T>): Promise<T> {
     } catch {
       // Left behind by a command that was killed.
       if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 30_000) rmSync(lock, { recursive: true, force: true });
-      else if (tries > 300) throw new Problem("Another buddysocials command is stuck signing in. Try again in a minute.");
+      else if (tries > 300) throw new Problem("Another buddysocials-cli command is stuck signing in. Try again in a minute.");
       await sleep(100);
     }
   }
@@ -153,7 +153,7 @@ export async function login(server: string, options: { browser: boolean }): Prom
         }
       });
     }
-    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Problem("Nobody signed in within 5 minutes. Run buddysocials login again.")), 300_000)));
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Problem("Nobody signed in within 5 minutes. Run buddysocials-cli login again.")), 300_000)));
     const back = await Promise.race([answer, late]);
     const code = back.searchParams.get("code");
     if (!code) throw new Problem(`Sign-in failed: ${back.searchParams.get("error_description") ?? back.searchParams.get("error") ?? "no code came back"}`);
@@ -185,7 +185,7 @@ export const signedInTo = (): string[] => Object.keys(load().sessions);
 async function session(server: string): Promise<Session> {
   const found = () => {
     const saved = load().sessions[server];
-    if (!saved) throw new Problem("You aren't signed in. Run buddysocials login.");
+    if (!saved) throw new Problem("You aren't signed in. Run buddysocials-cli login.");
     return saved;
   };
   const fresh = (entry: Session) => entry.expiresAt - Date.now() > 60_000;
@@ -195,9 +195,9 @@ async function session(server: string): Promise<Session> {
     // Another command may have refreshed it while this one waited.
     const latest = found();
     if (fresh(latest)) return latest;
-    if (!latest.refreshToken) throw new Problem("Your sign-in has expired. Run buddysocials login.");
+    if (!latest.refreshToken) throw new Problem("Your sign-in has expired. Run buddysocials-cli login.");
     const tokens = await askForTokens(latest.tokenEndpoint, { grant_type: "refresh_token", refresh_token: latest.refreshToken, client_id: latest.clientId, resource: `${server}/mcp` }).catch((error: unknown) => {
-      throw error instanceof Problem ? new Problem("Your sign-in has expired. Run buddysocials login.") : error;
+      throw error instanceof Problem ? new Problem("Your sign-in has expired. Run buddysocials-cli login.") : error;
     });
     const next: Session = { ...latest, ...tokens, refreshToken: tokens.refreshToken ?? latest.refreshToken };
     const all = load();
@@ -214,7 +214,7 @@ async function request(from: Session, method: string, params: unknown): Promise<
   }).catch(() => null);
   if (response === null) throw new Problem(`Couldn't reach ${new URL(from.server).host}. Check your connection and try again.`);
   const answer = (await response.json().catch(() => null)) as any;
-  if (response.status === 401) throw new Problem(`${answer?.error_description ?? "The sign-in was refused."} Run buddysocials login.`);
+  if (response.status === 401) throw new Problem(`${answer?.error_description ?? "The sign-in was refused."} Run buddysocials-cli login.`);
   if (!response.ok) throw new Problem(answer?.error?.message ?? answer?.error ?? `The server answered ${response.status}.`);
   if (answer?.error) throw new Problem(answer.error.message);
   return answer.result;

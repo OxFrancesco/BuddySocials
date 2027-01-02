@@ -8,7 +8,7 @@ import { callTool, listTools, login, logout, Problem, serverUrl, signedInTo, typ
  * so whatever an agent can do through MCP works here too.
  */
 
-const USAGE = `buddysocials <command> [options]
+const USAGE = `buddysocials-cli <command> [options]
 
   login [--server dev] [--no-browser]   Sign in
   logout                                Sign out
@@ -115,7 +115,7 @@ function describe(tool: Tool): string {
   });
   const files = takesFiles(tool) ? ["  --file <path>\n      Uploads a file and uses it here."] : [];
   const yes = tool.annotations?.destructiveHint ? ["  --yes  (required)\n      This posts in public or deletes something."] : [];
-  return [`buddysocials ${dashed(tool.name)}`, "", tool.description, "", ...rows, ...files, ...yes].join("\n");
+  return [`buddysocials-cli ${dashed(tool.name)}`, "", tool.description, "", ...rows, ...files, ...yes].join("\n");
 }
 
 const takesFiles = (tool: Tool) => "media_ids" in tool.inputSchema.properties || "media_id" in tool.inputSchema.properties;
@@ -137,7 +137,7 @@ async function run(server: string, tool: Tool, options: Options) {
   for (const [name, given] of options.values) {
     if (["json", "file", "cover_file", "server"].includes(name)) continue;
     const property = properties[name];
-    if (!property) throw new Problem(`${dashed(tool.name)} has no --${dashed(name)}. See buddysocials ${dashed(tool.name)} --help.`);
+    if (!property) throw new Problem(`${dashed(tool.name)} has no --${dashed(name)}. See buddysocials-cli ${dashed(tool.name)} --help.`);
     args[name] = convert(name, property, given);
   }
   for (const name of Object.keys(args)) if (!properties[name]) throw new Problem(`${dashed(tool.name)} has no "${name}".`);
@@ -146,7 +146,7 @@ async function run(server: string, tool: Tool, options: Options) {
   if (files.length > 1 && !("media_ids" in properties)) throw new Problem(`${dashed(tool.name)} takes one file.`);
   if (cover !== undefined && !("cover_id" in properties)) throw new Problem(`${dashed(tool.name)} doesn't take a cover.`);
   const missing = required.filter((name) => !(name in args) && !(name === "media_id" && files.length > 0));
-  if (missing.length > 0) throw new Problem(`Missing ${missing.map((name) => `--${dashed(name)}`).join(", ")}. See buddysocials ${dashed(tool.name)} --help.`);
+  if (missing.length > 0) throw new Problem(`Missing ${missing.map((name) => `--${dashed(name)}`).join(", ")}. See buddysocials-cli ${dashed(tool.name)} --help.`);
   // Asked before anything is uploaded or sent.
   if (tool.annotations?.destructiveHint && !options.flags.has("yes")) {
     throw new Problem(`Nothing was done. ${dashed(tool.name)} posts in public or deletes something. Run it again with --yes to go ahead:\n${JSON.stringify({ ...args, ...(files.length > 0 ? { files } : {}) }, null, 2)}`);
@@ -201,7 +201,7 @@ async function main(argv: string[]) {
     return;
   }
   const tool = tools.find((entry) => entry.name === plain(command));
-  if (!tool) throw new Problem(`There is no "${command}" command. Run buddysocials commands to see them all.`);
+  if (!tool) throw new Problem(`There is no "${command}" command. Run buddysocials-cli commands to see them all.`);
   const switches = Object.entries(tool.inputSchema.properties).flatMap(([name, property]) => (typesOf(property).includes("boolean") ? [name] : []));
   // "--done false" has a value and "--done" alone doesn't, so a switch followed by true or false keeps it.
   const options = parse(rest.flatMap((arg, index) => (/^(true|false)$/.test(arg) && switches.includes(plain((rest[index - 1] ?? "").slice(2))) ? [] : /^--/.test(arg) && switches.includes(plain(arg.slice(2))) && /^(true|false)$/.test(rest[index + 1] ?? "") ? [`${arg}=${rest[index + 1]}`] : [arg])), new Set([...own, ...switches]));

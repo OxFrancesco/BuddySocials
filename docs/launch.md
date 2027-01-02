@@ -128,7 +128,7 @@ and traffic sources, the inbox with a TikTok comment, and a reply being sent.
 ## Ideas and agents
 
 BuddySocials makes no AI requests and needs no AI keys. A button in Ideas leaves a request, and the person's own
-agent answers it through the MCP server (`convex/mcp.ts`) or the `buddysocials` command (`cli/`). Both run the
+agent answers it through the MCP server (`convex/mcp.ts`) or the `buddysocials-cli` command (`cli/`). Both run the
 same tools, listed in `convex/lib/mcpTools.ts`. A test in `convex/agent.test.ts` fails when the apps get a
 function that no tool covers.
 
@@ -145,10 +145,10 @@ Apps built before this change ask `agent:available`, which now says no, so they 
 `scripts/install-cli.sh` builds it into `~/.local/bin`. It runs on Node 20 or newer.
 
 ```sh
-buddysocials login                 # signs in through the browser; --no-browser on another machine
-buddysocials commands              # everything it can do
-buddysocials save-draft --text "Hello" --account-ids <id> --file photo.jpg
-buddysocials publish-draft --draft-id <id> --yes
+buddysocials-cli login                 # signs in through the browser; --no-browser on another machine
+buddysocials-cli commands              # everything it can do
+buddysocials-cli save-draft --text "Hello" --account-ids <id> --file photo.jpg
+buddysocials-cli publish-draft --draft-id <id> --yes
 ```
 
 It keeps its sign-in in `~/.config/buddysocials/cli.json`. Commands that post in public or delete something

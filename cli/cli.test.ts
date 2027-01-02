@@ -125,7 +125,7 @@ async function signIn() {
 }
 
 test("signing in, and everything after it, from a terminal", async () => {
-  expect((await cli(["list-accounts"])).err).toContain("You aren't signed in. Run buddysocials login.");
+  expect((await cli(["list-accounts"])).err).toContain("You aren't signed in. Run buddysocials-cli login.");
   await signIn();
   expect(statSync(join(home, "cli.json")).mode & 0o777).toBe(0o600);
 
