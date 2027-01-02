@@ -970,8 +970,23 @@ fn editor_pane(s: &App) -> El {
         );
     }
     if let Some(id) = edit.id.clone() {
-        actions = actions.child(col().grow(1.0)).child(link("studio-delete", "Delete", false).on_press(move |s: &mut App| {
-            s.mutate("drafts:remove", json!({ "draftId": id }));
+        let piece = edit.base.is_some();
+        let label = match (edit.deleting, piece) {
+            (false, _) => "Delete",
+            (true, false) => "Delete this draft?",
+            (true, true) => "Delete it with its notes and files?",
+        };
+        actions = actions.child(col().grow(1.0)).child(link("studio-delete", label, edit.deleting).on_press(move |s: &mut App| {
+            let Some(edit) = &mut s.draft else { return };
+            if !edit.deleting {
+                edit.deleting = true;
+                return;
+            }
+            let mut args = json!({ "draftId": id });
+            if piece {
+                args["withPiece"] = json!(true);
+            }
+            s.mutate("drafts:remove", args);
             new_draft(s);
         }));
     }

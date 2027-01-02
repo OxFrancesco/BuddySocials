@@ -20,7 +20,7 @@ import {
   YOUTUBE_VISIBILITY,
   type YoutubeVisibility,
 } from "../shared/drafts";
-import { MAX_NOTES, type Stage } from "../shared/library";
+import { MAX_NOTES, MAX_TITLE, type Stage } from "../shared/library";
 import { isPlatform } from "../shared/platforms";
 import { stageValidator } from "./validators";
 
@@ -74,7 +74,7 @@ const SYNCED_AFTER_POST: readonly string[] = ["youtube", "instagram", "facebook"
 const SYNC_AFTER_POST_MS = 15_000;
 
 /** Where a delivery stands now: a cut-off one counts as failed, so the draft can be edited and sent again. */
-function settled(delivery: Doc<"draftDeliveries">, now: number): { state: Doc<"draftDeliveries">["state"]; error: string | null } {
+export function settled(delivery: Doc<"draftDeliveries">, now: number): { state: Doc<"draftDeliveries">["state"]; error: string | null } {
   const going = delivery.state === "queued" || delivery.state === "sending";
   if (going && now - delivery.updatedAt > STALLED_MS) return { state: "failed", error: STALLED };
   return { state: delivery.state, error: delivery.error ?? null };
@@ -241,6 +241,8 @@ export async function saveFor(
   const draft = args.draftId === undefined ? null : await ctx.db.get("drafts", args.draftId);
   if (args.draftId !== undefined && (draft === null || draft.owner !== owner)) throw new Error("Draft not found.");
   if (draft?.piece && args.base) args = { ...args, ...mergePiece(draft, draft.piece, args, args.base) };
+  // The page counts a title its own way, and refuses a library with one that is too long.
+  if (draft?.piece && args.title && args.title.trim().length > MAX_TITLE) throw new Error(`Title holds up to ${MAX_TITLE} characters.`);
   const cleanedTitle = args.title === undefined ? undefined : args.title === null || !args.title.trim() ? null : args.title.trim();
   const cleanedPlatformText = args.platformText === undefined ? undefined : args.platformText === null ? null : normalizePlatformText(args.platformText) ?? null;
   const cleanedSession =
@@ -346,9 +348,11 @@ export async function saveFor(
   return draft._id;
 }
 
-async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">) {
+/** `withPiece` says the person was told that a piece takes its notes and files along. Apps from before pieces don't send it. */
+async function removeFor(ctx: MutationCtx, owner: string, draftId: Id<"drafts">, withPiece = false) {
   const draft = await ctx.db.get("drafts", draftId);
   if (draft === null || draft.owner !== owner) return;
+  if (draft.piece && !withPiece) throw new Error("This is in your content library, with its notes and files. Update the app to delete it.");
   const deliveries = await ctx.db
     .query("draftDeliveries")
     .withIndex("by_draft", (q) => q.eq("draftId", draftId))
@@ -462,8 +466,8 @@ export const save = mutation({
 });
 
 export const remove = mutation({
-  args: { draftId: v.id("drafts") },
-  handler: async (ctx, args) => removeFor(ctx, await requireOwner(ctx), args.draftId),
+  args: { draftId: v.id("drafts"), withPiece: v.optional(v.boolean()) },
+  handler: async (ctx, args) => removeFor(ctx, await requireOwner(ctx), args.draftId, args.withPiece),
 });
 
 export const publish = mutation({
@@ -549,8 +553,8 @@ export const saveInternal = internalMutation({
 });
 
 export const removeInternal = internalMutation({
-  args: { owner: v.string(), draftId: v.id("drafts") },
-  handler: async (ctx, args) => removeFor(ctx, args.owner, args.draftId),
+  args: { owner: v.string(), draftId: v.id("drafts"), withPiece: v.optional(v.boolean()) },
+  handler: async (ctx, args) => removeFor(ctx, args.owner, args.draftId, args.withPiece),
 });
 
 export const publishInternal = internalMutation({

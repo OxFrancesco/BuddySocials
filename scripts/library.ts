@@ -156,12 +156,17 @@ if (command === "list") {
   await mkdir(join(out, "files"), { recursive: true });
   await writeFile(join(out, "catalog.json"), JSON.stringify(all, null, 2));
   const names = [...new Set(all.flatMap((piece) => filesOf(piece).map((file) => file.name)))];
+  const missing: string[] = [];
   for (const name of names) {
     const found = await stored(name);
-    if (found === null) throw new Error(`${name} is missing.`);
-    await writeFile(join(out, "files", name), found.bytes);
+    if (found === null) missing.push(name);
+    else await writeFile(join(out, "files", name), found.bytes);
   }
-  console.log(`${all.length} pieces, ${names.length} files in ${out}`);
+  console.log(`${all.length} pieces, ${names.length - missing.length} of ${names.length} files in ${out}`);
+  if (missing.length > 0) {
+    console.log(`named in a piece, but not in the library: ${missing.join(", ")}`);
+    process.exitCode = 1;
+  }
 } else {
   console.log("add, check, export or list. See the top of scripts/library.ts.");
   process.exitCode = 1;

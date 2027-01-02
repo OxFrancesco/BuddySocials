@@ -47,7 +47,7 @@ export default function Posts() {
   const deleteDraft = (draftId: Id<"drafts">, piece: boolean) =>
     ask("Delete this draft?", piece ? PIECE_LOSS : undefined, [
       { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => void remove({ draftId }).catch((cause) => ask(syncErrorText(cause, "That didn't go through. Try again."))) },
+      { text: "Delete", style: "destructive", onPress: () => void remove({ draftId, ...(piece ? { withPiece: true } : {}) }).catch((cause) => ask(syncErrorText(cause, "That didn't go through. Try again."))) },
     ]);
   const noDrafts = view === "drafts" && drafts !== undefined && drafts.length === 0;
   const columns = wide ? { columnGap: 20 } : undefined;

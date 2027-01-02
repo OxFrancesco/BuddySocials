@@ -502,10 +502,16 @@ async fn call_tool(
             } else {
                 args.get("draft_id").and_then(Json::as_str).map(str::to_string).or_else(|| existing.as_ref().and_then(|d| d.id.clone()))
             };
+            // Only the open draft's own values fill in what Claude left out. For another draft those fields stay as they are.
+            let existing = existing.filter(|active| explicit_id.is_none() || active.id == explicit_id);
+            let other = explicit_id.as_deref().filter(|_| existing.is_none());
             let accounts: Vec<String> = if let Some(arr) = args.get("account_ids").and_then(Json::as_array) {
                 arr.iter().filter_map(Json::as_str).map(str::to_string).collect()
             } else if let Some(active) = &existing {
                 active.accounts.clone()
+            } else if let Some(id) = other {
+                let draft = snap.drafts.as_array().into_iter().flatten().find(|draft| draft["_id"] == id).ok_or("That draft isn't in the list of drafts.")?;
+                draft["targets"].as_array().into_iter().flatten().filter_map(|target| target["accountId"].as_str()).map(str::to_string).collect()
             } else {
                 Vec::new()
             };
@@ -538,6 +544,13 @@ async fn call_tool(
             });
             if let Some(id) = &explicit_id {
                 payload["draftId"] = json!(id);
+                if other.is_some() {
+                    for (arg, field) in [("title", "title"), ("platform_text", "platformText"), ("youtube_visibility", "youtubeVisibility")] {
+                        if args.get(arg).is_none() {
+                            payload.as_object_mut().unwrap().remove(field);
+                        }
+                    }
+                }
                 if let Some(base) = existing.as_ref().filter(|active| active.id.as_deref() == Some(id.as_str())).and_then(|active| active.base.as_ref()) {
                     payload["base"] = base.clone();
                 }

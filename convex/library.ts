@@ -1,6 +1,7 @@
 import { v, type Infer } from "convex/values";
 import { httpAction, internalMutation, internalQuery, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { settled } from "./drafts";
 import { fileUrl } from "./lib/fileStore";
 import { allPieces, type Filed } from "./lib/pieces";
 import { claimUpload, newUpload } from "./media";
@@ -190,7 +191,7 @@ export const edit = internalMutation({
         .query("draftDeliveries")
         .withIndex("by_draft", (q) => q.eq("draftId", draft._id))
         .take(40);
-      if (draft.scheduledFor !== undefined || deliveries.some((delivery) => delivery.state === "queued" || delivery.state === "sending")) return { status: "busy" };
+      if (draft.scheduledFor !== undefined || deliveries.some((delivery) => ["queued", "sending"].includes(settled(delivery, Date.now()).state))) return { status: "busy" };
     }
     const texts: Record<string, string> = { ...draft.platformText };
     for (const [field, platform] of [["postX", "x"], ["postLinkedin", "linkedin"]] as const) {
