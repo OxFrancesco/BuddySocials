@@ -9,7 +9,7 @@ use crate::{App, Tab, fmt, pages, studio, theme, ui};
 
 const MAX_PRODUCTS: usize = 5;
 /// What the app says while a request waits for the person's agent. Matches `ASK` in `shared/agent.ts`.
-const ASK_PRODUCT: &str = "@@A1";
+const ASK_PRODUCT: &str = "Waiting for your agent";
 const ASK_TRENDS: &str = "Waiting for trends";
 const ASK_POST: &str = "Draft requested";
 const ASK_TAPPED: &str = "Requested";

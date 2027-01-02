@@ -101,7 +101,7 @@ export const WRITING_GUIDE = {
 
 /** What the app says while a request waits. The desktop app repeats these in ideas.rs. */
 export const ASK = {
-  product: "@@A1",
+  product: "Waiting for your agent",
   trends: "Waiting for trends",
   post: "Draft requested",
   tapped: "Requested",
