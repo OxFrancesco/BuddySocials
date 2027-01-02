@@ -55,6 +55,10 @@ type Status = "draft" | "scheduled" | "publishing" | "published" | "partial" | "
 const STALLED_MS = 15 * 60_000;
 const STALLED = "Publishing stopped part way. Check the platform, then publish again.";
 
+/** LinkedIn posts are stored as they go out, TikTok's wait in the person's TikTok inbox, and every X read costs money. */
+const SYNCED_AFTER_POST: readonly string[] = ["youtube", "instagram", "facebook"];
+const SYNC_AFTER_POST_MS = 15_000;
+
 /** Where a delivery stands now: a cut-off one counts as failed, so the draft can be edited and sent again. */
 function settled(delivery: Doc<"draftDeliveries">, now: number): { state: Doc<"draftDeliveries">["state"]; error: string | null } {
   const going = delivery.state === "queued" || delivery.state === "sending";
@@ -540,6 +544,10 @@ export const recordDelivery = internalMutation({
     const delivery = await ctx.db.get("draftDeliveries", deliveryId);
     if (delivery === null) return;
     await ctx.db.patch("draftDeliveries", deliveryId, { ...fields, updatedAt: Date.now() });
+    // The apps drop a sent draft from Drafts, so its post has to show up under Published soon, not at the next hourly sync.
+    if (fields.state === "published" && delivery.state !== "published" && SYNCED_AFTER_POST.includes(delivery.platform)) {
+      await ctx.scheduler.runAfter(SYNC_AFTER_POST_MS, internal.accounts.syncAfterPost, { accountId: delivery.accountId });
+    }
   },
 });
 

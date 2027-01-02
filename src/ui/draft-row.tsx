@@ -1,11 +1,15 @@
+import * as Haptics from "expo-haptics";
+import { useRef } from "react";
 import { Pressable, View } from "react-native";
+import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import { useReducedMotion } from "react-native-reanimated";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
 import { useColors } from "@/theme";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import { PostPicture, arch } from "./picture";
 import { PlatformLogo } from "./platform-logo";
-import { Body, Num, Small, Word, type Tone } from "./text";
+import { Body, Num, Small, Strong, Word, type Tone } from "./text";
 
 export type DraftView = FunctionReturnType<typeof api.drafts.list>[number];
 
@@ -26,8 +30,38 @@ function scheduledParts(at: number): { day: string; time: string } {
   };
 }
 
-export function DraftRow({ draft, onPress }: { draft: DraftView; onPress: () => void }) {
+/** The one row that is swiped open. Opening another closes it. */
+let opened: SwipeableMethods | null = null;
+
+const ACTION = 76;
+
+function Action({ label, icon, color, ink, onPress, testID }: { label: string; icon: IconName; color: string; ink: string; onPress: () => void; testID: string }) {
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => ({ width: ACTION, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: color, opacity: pressed ? 0.7 : 1 })}
+    >
+      <Icon name={icon} size={22} color={ink} />
+      <Strong size={13} numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: ink }}>{label}</Strong>
+    </Pressable>
+  );
+}
+
+/** A draft in the list. Tap it to edit; swipe it left to edit or delete it. */
+export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit: () => void; onDelete: () => void }) {
   const c = useColors();
+  const reduced = useReducedMotion();
+  const swipe = useRef<SwipeableMethods>(null);
+  // What is on its way to a platform can't be called back.
+  const canDelete = draft.status !== "publishing";
+  const act = (run: () => void) => {
+    void Haptics.selectionAsync();
+    swipe.current?.close();
+    run();
+  };
   const written = draft.title?.trim() || draft.text.trim().split("\n")[0];
   const heading = written || "Empty draft";
   const platforms = [...new Set(draft.targets.map((target) => target.platform))];
@@ -36,43 +70,72 @@ export function DraftRow({ draft, onPress }: { draft: DraftView; onPress: () => 
   const customCount = Object.keys(draft.platformText ?? {}).length;
   const picture = draft.media.find((item) => item.kind === "image")?.url ?? draft.cover?.url ?? null;
   return (
-    <Pressable
-      testID={`draft-${draft._id}`}
-      accessibilityRole="button"
-      accessibilityLabel={status ? `${heading}, ${status.label}${scheduled ? ` ${scheduled.day} ${scheduled.time}` : ""}` : heading}
-      onPress={onPress}
-      style={({ pressed }) => ({ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
-    >
-      {picture ? (
-        <PostPicture seed={draft._id} url={picture} style={{ ...arch(52), height: 66 }} />
-      ) : (
-        <View style={{ ...arch(52), height: 66, backgroundColor: c.accent, alignItems: "center", justifyContent: "center" }}>
-          <Icon name={draft.media[0]?.kind === "video" ? "camera" : "pencil"} size={20} color={c.soft} />
+    <Swipeable
+      ref={swipe}
+      friction={1}
+      overshootRight={false}
+      rightThreshold={ACTION / 2}
+      dragOffsetFromRight={-12}
+      animationOptions={reduced ? { duration: 0 } : undefined}
+      containerStyle={{ flexGrow: 1 }}
+      childrenContainerStyle={{ flexGrow: 1, backgroundColor: c.bg }}
+      onSwipeableWillOpen={() => {
+        if (opened !== swipe.current) opened?.close();
+        opened = swipe.current;
+        void Haptics.selectionAsync();
+      }}
+      onSwipeableClose={() => {
+        if (opened === swipe.current) opened = null;
+      }}
+      renderRightActions={() => (
+        <View style={{ flexDirection: "row" }}>
+          <Action testID={`draft-edit-${draft._id}`} label="Edit" icon="pencil" color={c.secondary} ink={c.fg} onPress={() => act(onEdit)} />
+          {canDelete ? <Action testID={`draft-delete-${draft._id}`} label="Delete" icon="bin" color={c.danger} ink={c.onDanger} onPress={() => act(onDelete)} /> : null}
         </View>
       )}
-      <View style={{ flex: 1, gap: 3 }}>
-        <Body numberOfLines={2} tone={written ? "fg" : "soft"}>
-          {heading}
-        </Body>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
-          {platforms.map((platform) => (
-            <PlatformLogo key={platform} platform={platform} size={14} tint={c.soft} />
-          ))}
-          {draft.media.length > 0 ? <Small>{draft.media[0]?.kind === "video" ? "Video" : `${draft.media.length} img`}</Small> : null}
-          {customCount > 0 ? <Small>{customCount} tailored</Small> : null}
-          {status && !scheduled ? (
-            <Word testID={`draft-status-${draft._id}`} tone={status.tone}>
-              {status.label}
-            </Word>
-          ) : null}
+    >
+      <Pressable
+        testID={`draft-${draft._id}`}
+        accessibilityRole="button"
+        accessibilityLabel={status ? `${heading}, ${status.label}${scheduled ? ` ${scheduled.day} ${scheduled.time}` : ""}` : heading}
+        accessibilityActions={canDelete ? [{ name: "delete", label: "Delete" }] : undefined}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "delete") onDelete();
+        }}
+        onPress={onEdit}
+        style={({ pressed }) => ({ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border, opacity: pressed ? 0.65 : 1 })}
+      >
+        {picture ? (
+          <PostPicture seed={draft._id} url={picture} style={{ ...arch(52), height: 66 }} />
+        ) : (
+          <View style={{ ...arch(52), height: 66, backgroundColor: c.accent, alignItems: "center", justifyContent: "center" }}>
+            <Icon name={draft.media[0]?.kind === "video" ? "camera" : "pencil"} size={20} color={c.soft} />
+          </View>
+        )}
+        <View style={{ flex: 1, gap: 3 }}>
+          <Body numberOfLines={2} tone={written ? "fg" : "soft"}>
+            {heading}
+          </Body>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
+            {platforms.map((platform) => (
+              <PlatformLogo key={platform} platform={platform} size={14} tint={c.soft} />
+            ))}
+            {draft.media.length > 0 ? <Small>{draft.media[0]?.kind === "video" ? "Video" : `${draft.media.length} img`}</Small> : null}
+            {customCount > 0 ? <Small>{customCount} tailored</Small> : null}
+            {status && !scheduled ? (
+              <Word testID={`draft-status-${draft._id}`} tone={status.tone}>
+                {status.label}
+              </Word>
+            ) : null}
+          </View>
         </View>
-      </View>
-      {scheduled ? (
-        <View style={{ alignItems: "flex-end" }}>
-          <Num>{scheduled.day}</Num>
-          <Num>{scheduled.time}</Num>
-        </View>
-      ) : null}
-    </Pressable>
+        {scheduled ? (
+          <View style={{ alignItems: "flex-end" }}>
+            <Num>{scheduled.day}</Num>
+            <Num>{scheduled.time}</Num>
+          </View>
+        ) : null}
+      </Pressable>
+    </Swipeable>
   );
 }

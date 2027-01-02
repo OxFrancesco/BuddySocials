@@ -46,7 +46,8 @@ export default function Settings() {
       <Bar title="Settings" back="back" backTestID="settings-back" onBack={() => (router.canGoBack() ? router.back() : router.replace("/accounts"))} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, paddingBottom: insets.bottom + 24 }}>
         {android ? <Row first testID="open-home-widgets" label="Home Screen Widgets" opens onPress={() => router.push("/home-widgets")} /> : null}
-        <Row first={!android} testID="sign-out" label="Sign Out" note={user?.primaryEmailAddress?.emailAddress} onPress={() => void clearHomeWidgets().then(() => signOut())} />
+        <Row first={!android} testID="open-mcp" label="Add MCP" opens onPress={() => router.push("/mcp")} />
+        <Row testID="sign-out" label="Sign Out" note={user?.primaryEmailAddress?.emailAddress} onPress={() => void clearHomeWidgets().then(() => signOut())} />
         <Row testID="delete-account" danger label="Delete All Data" onPress={confirmDelete} />
       </ScrollView>
     </View>

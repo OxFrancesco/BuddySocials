@@ -14,11 +14,16 @@ const SPAN = EYES.whites[1] - EYES.whites[0] + EYES.white * 2;
 const LOOK_MS = 3600;
 const PUPIL = "#1D1C1A";
 
+/** How far something throws the pupils off where they look, from -1 to 1 on each axis. */
+export type Throw = SharedValue<{ x: number; y: number }>;
+
+type EyesProps = { mood?: Mood; thrown?: Throw; hold?: number };
+
 /**
- * The two eyes, drawn from shared/mark.ts and moved on the UI thread. `gaze` points them somewhere: how far the pupils
- * leave the middle, from -1 to 1 on each axis. `hold` keeps them still for a moment, while the splash hands over.
+ * The two eyes, drawn from shared/mark.ts and moved on the UI thread. `thrown` rattles the pupils inside their whites.
+ * `hold` keeps the eyes still for a moment, while they arrive.
  */
-export function Eyes({ width, mood = "rest", gaze, hold = 0 }: { width: number; mood?: Mood; gaze?: SharedValue<{ x: number; y: number } | null>; hold?: number }) {
+export function Eyes({ width, mood = "rest", thrown, hold = 0 }: EyesProps & { width: number }) {
   const reduced = useReducedMotion();
   const unit = width / SPAN;
   const white = EYES.white * unit;
@@ -48,12 +53,16 @@ export function Eyes({ width, mood = "rest", gaze, hold = 0 }: { width: number; 
 
   const lids = useAnimatedStyle(() => ({ transform: [{ scaleY: lid.get() }] }));
   const pupils = useAnimatedStyle(() => {
-    const at = gaze?.get();
+    const off = thrown?.get();
     const reach = EYES.white - EYES.pupil - 1;
+    // Thrown pupils swing through the whole white, so the look lets go of them for as long as that lasts.
+    const held = off ? 1 - Math.min(1, Math.hypot(off.x, off.y) * 1.5) : 1;
     // tanh holds the look at each side and crosses quickly in between.
-    const x = at ? at.x * reach : mood === "up" ? 0 : mood === "look" ? (EYES.rest.x * Math.tanh(4 * Math.cos(phase.get()))) / Math.tanh(4) : EYES.rest.x;
-    const y = at ? at.y * reach : mood === "up" ? -reach : EYES.rest.y;
-    return { transform: [{ translateX: x * unit }, { translateY: y * unit }] };
+    const x = (mood === "up" ? 0 : mood === "look" ? (EYES.rest.x * Math.tanh(4 * Math.cos(phase.get()))) / Math.tanh(4) : EYES.rest.x) * held + (off ? off.x * reach : 0);
+    const y = (mood === "up" ? -reach : EYES.rest.y) * held + (off ? off.y * reach : 0);
+    // A pupil never leaves its white.
+    const fit = Math.min(1, reach / Math.max(reach, Math.hypot(x, y)));
+    return { transform: [{ translateX: x * fit * unit }, { translateY: y * fit * unit }] };
   });
 
   return (
@@ -67,10 +76,10 @@ export function Eyes({ width, mood = "rest", gaze, hold = 0 }: { width: number; 
   );
 }
 
-/** The arch the eyes live in. The splash image, the launch screen and empty screens all use these proportions. */
+/** The arch the eyes live in. Every screen that shows it uses these proportions. */
 export const ARCH = { width: 112, height: 148, eyes: 87, top: 40 } as const;
 
-export function ArchEyes({ width = ARCH.width, height = ARCH.height, ...eyes }: { width?: number; height?: number; mood?: Mood; hold?: number; gaze?: SharedValue<{ x: number; y: number } | null> }) {
+export function ArchEyes({ width = ARCH.width, height = ARCH.height, ...eyes }: EyesProps & { width?: number; height?: number }) {
   const c = useColors();
   return (
     <View

@@ -514,23 +514,11 @@ fn group(s: &App, draft: &Json) -> El {
         .child(meta)
 }
 
-fn section(title: &str, count: usize, groups: El) -> El {
-    col().gap(14.0).child(text(format!("{title} · {count}").to_uppercase()).font(theme::label(11.0)).color(theme::DIM)).child(groups)
-}
-
-/// Every saved draft: scheduled & to-send first, then what has been sent everywhere.
-pub fn gallery(s: &App, drafts: &[Json]) -> El {
-    let (done, waiting): (Vec<&Json>, Vec<&Json>) = drafts.iter().partition(|draft| draft["status"] == "published");
-    let mut page = col().px(24.0).gap(32.0);
-    for (title, list) in [("To send", waiting), ("Sent everywhere", done)] {
-        if list.is_empty() {
-            continue;
-        }
-        let mut groups = row().gap(16.0).flex_wrap().items_start();
-        for draft in &list {
-            groups = groups.child(group(s, draft));
-        }
-        page = page.child(section(title, list.len(), groups));
+/// Every draft that still has somewhere to go. What went out everywhere is under Published.
+pub fn gallery(s: &App, drafts: &[&Json]) -> El {
+    let mut groups = row().px(24.0).gap(16.0).flex_wrap().items_start();
+    for draft in drafts {
+        groups = groups.child(group(s, draft));
     }
-    page
+    groups
 }

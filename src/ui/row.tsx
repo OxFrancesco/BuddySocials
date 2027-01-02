@@ -5,15 +5,16 @@ import { useColors } from "@/theme";
 import { Icon, type IconName } from "./icon";
 import { Small, Strong } from "./text";
 
-/** One thing to press in a list: an icon or a logo, its name, at most a quiet line under it, and an arrow when it opens a page. */
+/** One thing to press in a list: an icon or a logo, its name, at most a quiet line under it, and an arrow when it opens a page or, with `expanded`, more below it. */
 export function Row({
-  label, note, icon, leading, opens = false, danger = false, disabled = false, first = false, onPress, testID, accessibilityLabel,
+  label, note, icon, leading, opens = false, expanded, danger = false, disabled = false, first = false, onPress, testID, accessibilityLabel,
 }: {
   label: string;
   note?: ReactNode;
   icon?: IconName;
   leading?: ReactNode;
   opens?: boolean;
+  expanded?: boolean;
   danger?: boolean;
   disabled?: boolean;
   first?: boolean;
@@ -27,7 +28,7 @@ export function Row({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, ...(expanded === undefined ? {} : { expanded }) }}
       disabled={disabled}
       onPress={() => {
         void Haptics.selectionAsync();
@@ -50,6 +51,11 @@ export function Row({
         {typeof note === "string" ? <Small numberOfLines={1}>{note}</Small> : note}
       </View>
       {opens ? <Icon name="next" size={18} color={c.meta} /> : null}
+      {expanded === undefined ? null : (
+        <View style={{ transform: [{ rotate: expanded ? "-90deg" : "90deg" }] }}>
+          <Icon name="next" size={18} color={c.meta} />
+        </View>
+      )}
     </Pressable>
   );
 }

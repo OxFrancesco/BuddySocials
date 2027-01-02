@@ -110,6 +110,16 @@ export const purgeDemo = internalMutation({
   },
 });
 
+/** Brings a post that just went out into Published. A sync that is already running finds it too, or the next one does. */
+export const syncAfterPost = internalMutation({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get("accounts", args.accountId);
+    if (account === null || account.status === "reconnect") return;
+    await claimSync(ctx, account, false);
+  },
+});
+
 export const syncNow = mutation({
   args: { accountId: v.optional(v.id("accounts")) },
   handler: async (ctx, args) => {

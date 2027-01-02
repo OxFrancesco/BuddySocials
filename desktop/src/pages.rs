@@ -69,6 +69,7 @@ fn drafts(s: &App) -> El {
         })
         .accepts_extensions(&media::EXTENSIONS);
     let Some(drafts) = s.query("drafts:list", json!({})).and_then(Json::as_array) else { return ui::page("drafts", Some(bar), content) };
+    let drafts: Vec<&Json> = drafts.iter().filter(|draft| draft["status"] != "published").collect();
     if drafts.is_empty() {
         content = content.child(
             col()
@@ -82,7 +83,7 @@ fn drafts(s: &App) -> El {
                 })),
         );
     }
-    ui::page("drafts", Some(bar), content.child(preview::gallery(s, drafts)).child(cleanup(s)))
+    ui::page("drafts", Some(bar), content.child(preview::gallery(s, &drafts)).child(cleanup(s)))
 }
 
 /// Unused uploads: when they are deleted, how much is waiting, and a button to delete them now.
@@ -383,6 +384,27 @@ fn connect_hint(platform: &str) -> Option<&'static str> {
     }
 }
 
+/// BuddySocials' MCP server in the person's own AI app. Mirrors `shared/mcp.ts`.
+fn ai_apps() -> El {
+    let address = || format!("{}/mcp", crate::config::site_url().trim_end_matches('/'));
+    row()
+        .gap(8.0)
+        .flex_wrap()
+        .child(ui::button("mcp-claude", "Add to Claude", ui::Kind::Outline).on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+            let encoded = address().replace(':', "%3A").replace('/', "%2F");
+            open(format!("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=BuddySocials&connectorUrl={encoded}"))(s, tx);
+        }))
+        .child(ui::button("mcp-chatgpt", "Add to ChatGPT", ui::Kind::Outline).on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+            tx.copy(address());
+            s.notice = Some("Address copied. In ChatGPT, press the plus button, choose \"Add custom MCP server\" and paste it under Server URL.".into());
+            open("https://chatgpt.com/plugins".into())(s, tx);
+        }))
+        .child(ui::button("mcp-custom", "Copy MCP address", ui::Kind::Outline).on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+            tx.copy(address());
+            s.notice = Some("Address copied. Sign in with the same email you use here.".into());
+        }))
+}
+
 pub fn accounts(s: &App) -> El {
     let accounts = s.accounts();
     let available = s.query("connectStore:availability", json!({}));
@@ -497,5 +519,5 @@ pub fn accounts(s: &App) -> El {
             .child(ui::button("keep-account", "Keep it", ui::Kind::Outline).on_press(|s: &mut App| s.confirm_delete_account = false))
             .child(text("REMOVES EVERY CONNECTED ACCOUNT, ITS TOKENS AND SYNCED DATA, YOUR DRAFTS AND UPLOADS".to_string()).font(theme::label(10.0)).color(theme::coral()));
     }
-    ui::page("accounts", None, list.child(col().pt(6.0).gap(12.0).items_start().child(session).child(delete)))
+    ui::page("accounts", None, list.child(col().pt(6.0).gap(12.0).items_start().child(ai_apps()).child(session).child(delete)))
 }
