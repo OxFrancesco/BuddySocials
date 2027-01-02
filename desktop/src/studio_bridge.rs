@@ -345,11 +345,14 @@ fn tools_schema() -> Json {
 /// Server tools that Studio has its own version of. Studio's also change what is open in the window.
 const STUDIO_HAS: [&str; 6] = ["save_draft", "schedule_draft", "publish_draft", "update_youtube_video", "list_posts", "list_comments"];
 
+/// Left to the app's own buttons. Claude in here reads strangers' comments and can run without asking, so it never gets these.
+const APP_ONLY: [&str; 2] = ["disconnect_account", "delete_all_my_data"];
+
 /// Studio's tools, then everything else the MCP server offers, so Claude in here can do all that an agent outside can.
 fn all_tools(server: Json) -> Json {
     let mut tools = tools_schema();
     if let (Some(list), Json::Array(more)) = (tools.as_array_mut(), server) {
-        list.extend(more.into_iter().filter(|tool| !tool["name"].as_str().is_some_and(|name| STUDIO_HAS.contains(&name))));
+        list.extend(more.into_iter().filter(|tool| !tool["name"].as_str().is_some_and(|name| STUDIO_HAS.contains(&name) || APP_ONLY.contains(&name))));
     }
     tools
 }
@@ -403,6 +406,9 @@ async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot
 
 /// Runs one of the MCP server's own tools as the person signed in here.
 async fn server_call(client: &mut ConvexClient, name: &str, args: &Json) -> Result<Json, String> {
+    if APP_ONLY.contains(&name) {
+        return Err("Only the person can do that, in BuddySocials under Accounts.".into());
+    }
     let request = json!({ "name": name, "args": args }).to_string();
     let answer = client.action("mcp:call", backend::args_of(&request)).await.map_err(|_| "That didn't go through. Try again.".to_string())?;
     if let Some(error) = backend::failure(&answer) {
@@ -655,10 +661,10 @@ mod tests {
 
     #[test]
     fn claude_gets_every_server_tool_once() {
-        let server = json!([{ "name": "get_ideas" }, { "name": "save_draft" }, { "name": "reply_to_comment" }]);
+        let server = json!([{ "name": "get_ideas" }, { "name": "save_draft" }, { "name": "reply_to_comment" }, { "name": "disconnect_account" }, { "name": "delete_all_my_data" }]);
         let tools = all_tools(server);
         let names: Vec<&str> = tools.as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
         assert!(names.contains(&"get_ideas") && names.contains(&"reply_to_comment") && names.contains(&"studio_update_draft"));
-        assert!(!names.contains(&"save_draft"));
+        assert!(!names.contains(&"save_draft") && !names.contains(&"disconnect_account") && !names.contains(&"delete_all_my_data"));
     }
 }

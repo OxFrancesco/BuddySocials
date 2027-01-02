@@ -266,7 +266,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       const [posting, accounts] = await Promise.all([ctx.runQuery(internal.drafts.accountsInternal, { owner }), ctx.runQuery(internal.accounts.listInternal, { owner })]);
       return posting.map((entry) => {
         const account = accounts.find((candidate) => candidate._id === entry.accountId);
-        return { ...entry, ...(account ? { status: account.status, followers: account.followers, lastSyncedAt: account.lastSyncedAt, lastError: account.lastError, kind: account.kind } : {}) };
+        return { ...entry, ...(account ? { status: account.status, followers: account.followers, lastSyncedAt: account.lastSyncedAt, lastError: account.lastError, kind: account.kind, limited: account.limited, publishOnly: account.publishOnly, dmaConnected: account.dmaConnected, tiktokBusinessConnected: account.tiktokBusinessConnected } : {}) };
       });
     }
     case "list_drafts":
@@ -398,11 +398,13 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       });
     }
     case "reply_to_comment":
-      await ctx.runMutation(internal.comments.replyInternal, { owner, commentId: id<"comments">(args, "comment_id"), text: field(args, "text") });
+      if (!(await ctx.runMutation(internal.comments.replyInternal, { owner, commentId: id<"comments">(args, "comment_id"), text: field(args, "text") }))) {
+        throw new Error("Another reply to this comment is still being sent, so this one wasn't. Try again in a moment.");
+      }
       return { sending: true, note: "Call list_comments with open_only false to see whether it went out." };
     case "set_comment_done": {
       const done = args["done"] !== false;
-      await ctx.runMutation(internal.comments.setDoneInternal, { owner, commentId: id<"comments">(args, "comment_id"), done });
+      if (!(await ctx.runMutation(internal.comments.setDoneInternal, { owner, commentId: id<"comments">(args, "comment_id"), done }))) throw new Error("This comment already has a reply, so it stays as it is.");
       return { done };
     }
     case "get_overview": {
@@ -418,7 +420,8 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       const period = args["period"] === undefined ? (current?.period ?? "week") : oneOf(args["period"], "period", ["week", "month", "range"]);
       const target = args["target"] ?? current?.target;
       if (typeof target !== "number") throw new Error("target is required and must be a number.");
-      const kept = current !== undefined && current.period === period ? { start: current.startDay, end: current.endDay } : undefined;
+      // A repeating goal is in its current week or month, however long ago it was made.
+      const kept = current !== undefined && current.period === period ? (current.repeat ? current.window : { start: current.startDay, end: current.endDay }) : undefined;
       const days = kept ?? (period === "month" ? monthOf(todayKey()) : period === "week" ? weekOf(todayKey()) : undefined);
       const startDay = args["start_day"] === undefined ? days?.start : field(args, "start_day");
       const endDay = args["end_day"] === undefined ? days?.end : field(args, "end_day");
@@ -455,6 +458,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       if (accountId !== undefined) {
         const account = (await ctx.runQuery(internal.accounts.listInternal, { owner })).find((entry) => entry._id === accountId);
         if (account?.platform !== platform) throw new Error("Account not found.");
+        if (access === "linkedin_posts" && account.kind === "page") throw new Error("linkedin_posts is for a personal LinkedIn profile, not a Page.");
       }
       const url = await ctx.runAction(internal.connect.beginInternal, {
         owner,
@@ -564,7 +568,9 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       await ctx.runMutation(internal.agent.removeProductInternal, { owner, productId: id<"products">(args, "product_id") });
       return { removed: true };
     case "remove_request":
-      await ctx.runMutation(internal.agent.dismissInternal, { owner, agentPostId: id<"agentPosts">(args, "request_id") });
+      if (!(await ctx.runMutation(internal.agent.dismissInternal, { owner, agentPostId: id<"agentPosts">(args, "request_id") }))) {
+        throw new Error("There is no open request with that ID. Delete a finished post with delete_draft.");
+      }
       return { removed: true };
     case "make_slide": {
       const slide = await ctx.runAction(internal.slides.draw, { owner, mediaId: field(args, "media_id"), text: field(args, "text") });

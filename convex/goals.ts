@@ -183,13 +183,18 @@ export const list = query({
   },
 });
 
+const MAX_GOAL_DAYS = 3 * 366;
+
+/** True for a real day such as "2027-02-28", and false for "2027-02-30". */
+const isDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
+
 function validate(fields: { target: number; startDay: string; endDay: string }) {
   if (!Number.isFinite(fields.target) || fields.target <= 0) throw new Error("Set a target above zero.");
   if (fields.target > 1e12) throw new Error("That target is too large.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fields.startDay) || !/^\d{4}-\d{2}-\d{2}$/.test(fields.endDay)) {
-    throw new Error("Pick a valid period.");
-  }
+  if (!isDay(fields.startDay) || !isDay(fields.endDay)) throw new Error("Pick a valid period.");
   if (fields.endDay < fields.startDay) throw new Error("The period ends before it starts.");
+  // Progress is added up day by day.
+  if (fields.endDay > addDays(fields.startDay, MAX_GOAL_DAYS)) throw new Error("A goal can run for up to three years.");
 }
 
 type GoalFields = ObjectType<typeof goalFields>;

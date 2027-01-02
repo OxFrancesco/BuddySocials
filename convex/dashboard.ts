@@ -139,12 +139,14 @@ async function topPostsFor(ctx: QueryCtx, owner: string, args: ObjectType<typeof
       ? await ctx.db
           .query("posts")
           .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner).gte("publishedAt", args.since))
+          .order("desc")
           .take(400)
       : await ctx.db
           .query("posts")
           .withIndex("by_owner_and_platform_and_publishedAt", (q) =>
             q.eq("owner", owner).eq("platform", platform).gte("publishedAt", args.since),
           )
+          .order("desc")
           .take(400);
   const metric = args.metric === "followers" ? "views" : args.metric;
   return posts

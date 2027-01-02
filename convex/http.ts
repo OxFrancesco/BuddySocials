@@ -98,8 +98,8 @@ const oauthReturn = httpAction(async (ctx, request) => {
     return attempt?.desktop ? page(message) : back({ error: message });
   }
   if (attempt === null) return back({ error: "That sign-in link expired. Try connecting again." });
-  // Sign-ins started from the Convex CLI have no browser user to confirm with.
-  if (attempt.ownerLabel === null) return await finishConnect(ctx, state, request.url);
+  // Nobody links an account without seeing whose dashboard it goes into.
+  if (attempt.ownerLabel === null) return attempt.desktop ? page("That sign-in link expired. Try connecting again.") : back({ error: "That sign-in link expired. Try connecting again." });
   return confirmPage(request.url, attempt.platform, attempt.ownerLabel);
 });
 

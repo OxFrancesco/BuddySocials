@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -16,6 +16,8 @@ export const SERVERS: Record<string, string> = {
 
 /** A mistake the person can fix; shown without a stack trace. */
 export class Problem extends Error {}
+/** The network failed, which says nothing about whether the sign-in is still good. */
+class Unreachable extends Problem {}
 
 type Session = { server: string; clientId: string; tokenEndpoint: string; accessToken: string; refreshToken: string | null; expiresAt: number };
 type Saved = { current: string; sessions: Record<string, Session> };
@@ -52,7 +54,8 @@ async function alone<T>(work: () => Promise<T>): Promise<T> {
       break;
     } catch {
       // Left behind by a command that was killed.
-      if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 30_000) rmSync(lock, { recursive: true, force: true });
+      const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+      if (since !== undefined && Date.now() - since > 60_000) rmSync(lock, { recursive: true, force: true });
       else if (tries > 300) throw new Problem("Another buddysocials-cli command is stuck signing in. Try again in a minute.");
       await sleep(100);
     }
@@ -60,7 +63,7 @@ async function alone<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } finally {
-    rmdirSync(lock);
+    rmSync(lock, { recursive: true, force: true });
   }
 }
 
@@ -85,7 +88,8 @@ const wanted = (source: Record<string, unknown>, name: string): string => {
 };
 
 async function askForTokens(endpoint: string, form: Record<string, string>) {
-  const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: new URLSearchParams(form) });
+  const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: new URLSearchParams(form), signal: AbortSignal.timeout(20_000) }).catch(() => null);
+  if (response === null) throw new Unreachable(`Couldn't reach ${new URL(endpoint).host}. Check your connection and try again.`);
   const answer = (await response.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
   if (!response.ok || !answer.access_token) throw new Problem(`Sign-in failed: ${answer.error_description ?? answer.error ?? response.status}`);
   return { accessToken: answer.access_token, refreshToken: answer.refresh_token ?? null, expiresAt: Date.now() + (answer.expires_in ?? 300) * 1000 };
@@ -162,8 +166,7 @@ export async function login(server: string, options: { browser: boolean }): Prom
     const session: Session = { server, clientId, tokenEndpoint, ...tokens };
     // Checked before it is saved: the sign-in may belong to an email BuddySocials doesn't know.
     await request(session, "tools/list", {});
-    const saved = load();
-    store({ current: server, sessions: { ...saved.sessions, [server]: session } });
+    await alone(async () => store({ current: server, sessions: { ...load().sessions, [server]: session } }));
   } finally {
     clearTimeout(timer);
     prompt.close();
@@ -172,13 +175,15 @@ export async function login(server: string, options: { browser: boolean }): Prom
   }
 }
 
-export function logout(server: string): boolean {
-  const saved = load();
-  const had = server in saved.sessions;
-  delete saved.sessions[server];
-  store({ current: saved.current === server ? "" : saved.current, sessions: saved.sessions });
-  return had;
-}
+/** Waits for a refresh that is under way, which would otherwise save the sign-in again. */
+export const logout = (server: string): Promise<boolean> =>
+  alone(async () => {
+    const saved = load();
+    const had = server in saved.sessions;
+    delete saved.sessions[server];
+    store({ current: saved.current === server ? "" : saved.current, sessions: saved.sessions });
+    return had;
+  });
 
 export const signedInTo = (): string[] => Object.keys(load().sessions);
 
@@ -197,7 +202,7 @@ async function session(server: string): Promise<Session> {
     if (fresh(latest)) return latest;
     if (!latest.refreshToken) throw new Problem("Your sign-in has expired. Run buddysocials-cli login.");
     const tokens = await askForTokens(latest.tokenEndpoint, { grant_type: "refresh_token", refresh_token: latest.refreshToken, client_id: latest.clientId, resource: `${server}/mcp` }).catch((error: unknown) => {
-      throw error instanceof Problem ? new Problem("Your sign-in has expired. Run buddysocials-cli login.") : error;
+      throw error instanceof Problem && !(error instanceof Unreachable) ? new Problem("Your sign-in has expired. Run buddysocials-cli login.") : error;
     });
     const next: Session = { ...latest, ...tokens, refreshToken: tokens.refreshToken ?? latest.refreshToken };
     const all = load();

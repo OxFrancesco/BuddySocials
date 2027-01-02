@@ -158,6 +158,13 @@ test("nothing public or permanent happens without --yes", async () => {
   expect(refused.err).toContain('"text": "Hello"');
   expect(uploads).toBe(before);
   expect(await t.run((ctx) => ctx.db.query("draftDeliveries").take(1))).toEqual([]);
+  const later = new Date(Date.now() + 86_400_000).toISOString();
+  expect((await cli(["save-draft", "--text", "Later", "--account-ids", account.accountId, "--scheduled-for", later])).err).toContain("Nothing was done.");
+  expect((await cli(["update-youtube-video", "--account-id", "a", "--video-id", "v", "--visibility", "public"])).err).toContain("Nothing was done.");
+  const planned = (await cli(["save-draft", "--text", "Later", "--account-ids", account.accountId, "--scheduled-for", later, "--yes"])).value;
+  expect((await cli(["schedule-draft", "--draft-id", planned.draft_id, "--scheduled-for", later])).err).toContain("Nothing was done.");
+  // Taking it off the schedule keeps it private, so nobody is asked.
+  expect((await cli(["schedule-draft", "--draft-id", planned.draft_id, "--scheduled-for", "null"])).value).toEqual({ draft_id: planned.draft_id, scheduled_for: null });
   const [goal] = (await cli(["list-goals"])).value.goals;
   expect((await cli(["delete-goal", "--goal-id", goal._id, "--yes"])).value).toEqual({ deleted: true });
 }, 30_000);

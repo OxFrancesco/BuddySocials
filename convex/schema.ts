@@ -340,6 +340,9 @@ export default defineSchema({
     .index("by_product", ["productId"])
     .index("by_draft", ["draftId"]),
 
+  /** Costs from when Ideas ran on paid AI. Nothing writes here any more; the table stays until its rows are gone, so deleting an account still clears them. */
+  agentSpend: defineTable({ owner: v.string(), day: v.string(), usd: v.number() }).index("by_owner_and_day", ["owner", "day"]),
+
   /** Who signed in, by email, so the MCP server can find the same person the apps know. */
   profiles: defineTable({
     owner: v.string(),

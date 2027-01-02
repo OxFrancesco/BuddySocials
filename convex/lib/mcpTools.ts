@@ -19,7 +19,7 @@ export type Tool = {
 
 const READ = { readOnlyHint: true };
 const WRITE = { readOnlyHint: false, destructiveHint: false };
-/** Goes out in public, or deletes something for good. AI apps ask the person before these. */
+/** Goes out in public, now or later, or deletes something for good. AI apps ask the person before these. */
 const FINAL = { readOnlyHint: false, destructiveHint: true };
 
 export const POST_METRICS = ["views", "likes", "comments", "shares", "saves", "engagement"] as const;
@@ -72,7 +72,7 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "list_accounts",
     annotations: READ,
-    description: "The connected social accounts, with the ID to post to, whether posting works, and any issues (such as reconnect needed).",
+    description: "The connected social accounts, with the ID to post to, whether posting works, any issues (such as reconnect needed), and which extra sign-ins each has.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -90,7 +90,7 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "save_draft",
     annotations: WRITE,
-    description: `Creates a draft, or updates one when draft_id is given. Optionally schedules it with scheduled_for. Nothing is posted immediately. ${PLATFORM_NOTES}`,
+    description: `Creates a draft, or updates one when draft_id is given. Nothing is posted, unless you set scheduled_for: then it goes out in public at that time, so ask the person first. ${PLATFORM_NOTES}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -116,7 +116,7 @@ export const TOOLS: readonly Tool[] = [
   },
   {
     name: "schedule_draft",
-    annotations: WRITE,
+    annotations: FINAL,
     description: "Schedules a saved draft to publish automatically at a future time, or cancels its schedule when scheduled_for is null.",
     inputSchema: {
       type: "object",
@@ -163,7 +163,7 @@ export const TOOLS: readonly Tool[] = [
   },
   {
     name: "update_youtube_video",
-    annotations: WRITE,
+    annotations: FINAL,
     description: "Changes an already-uploaded YouTube video's visibility (public, unlisted, private), title, or description.",
     inputSchema: {
       type: "object",
@@ -222,7 +222,7 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "top_posts",
     annotations: READ,
-    description: "The person's best posts published in the last N days, ranked by one metric.",
+    description: "The person's best posts published in the last N days, ranked by one metric. Looks at the latest 400 in that time.",
     inputSchema: {
       type: "object",
       properties: {
@@ -454,7 +454,7 @@ export const TOOLS: readonly Tool[] = [
     name: "save_idea_post",
     annotations: WRITE,
     description:
-      "Saves a post you made for a product as a draft. Answers a request with request_id, or starts a new one with product_id and kind. Nothing is posted: show the person the draft and only publish or schedule it once they approve. kind images takes 1 to 4 pictures, kind video one MP4, kind text no media.",
+      "Saves a post you made for a product as a draft. Answers a request with request_id, or starts a new one with product_id and kind. Nothing is posted: show the person the draft and only publish or schedule it once they approve. kind images takes 1 to 4 pictures, kind video one MP4, kind text takes none.",
     inputSchema: {
       type: "object",
       properties: {

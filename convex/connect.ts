@@ -71,7 +71,7 @@ export const begin = action({
     const owner = await requireOwner(ctx);
     await enforceRateLimit(ctx, "oauthBegin", owner);
     const identity = await ctx.auth.getUserIdentity();
-    return await startFor(ctx, owner, { ...args, ownerLabel: maskEmail(identity?.email ?? identity?.name ?? "") });
+    return await startFor(ctx, owner, { ...args, ownerLabel: ownerLabel(identity?.email ?? identity?.name) });
   },
 });
 
@@ -80,6 +80,13 @@ function maskEmail(email: string): string {
   const at = email.indexOf("@");
   if (at < 0) return email.length > 2 ? `${email.slice(0, 2)}•••` : email;
   return `${email.slice(0, Math.min(2, at))}•••${email.slice(at)}`;
+}
+
+/** Whose dashboard the account goes into, for the page that asks to confirm it. Without one, somebody could be tricked into linking theirs to a stranger's. */
+function ownerLabel(name: string | null | undefined): string {
+  const label = maskEmail(name?.trim() ?? "");
+  if (!label) throw new Error("Open the BuddySocials app and sign in once with your email, then try again.");
+  return label;
 }
 
 /** The same as `begin`, for the MCP server and the owner's own scripts, where the caller is already known. It ends on a web page. */
@@ -96,7 +103,7 @@ export const beginInternal = internalAction({
   handler: async (ctx, { owner, ...args }): Promise<string> => {
     await enforceRateLimit(ctx, "oauthBegin", owner);
     const email: string | null = await ctx.runQuery(internal.profiles.emailOf, { owner });
-    return await startFor(ctx, owner, { ...args, client: "desktop", ownerLabel: email === null ? "your BuddySocials account" : maskEmail(email) });
+    return await startFor(ctx, owner, { ...args, client: "desktop", ownerLabel: ownerLabel(email) });
   },
 });
 
@@ -111,10 +118,10 @@ async function startFor(
     dma?: boolean;
     business?: boolean;
     accountId?: Doc<"accounts">["_id"];
-    ownerLabel?: string;
+    ownerLabel: string;
   },
 ): Promise<string> {
-  const label = args.ownerLabel ? { ownerLabel: args.ownerLabel } : {};
+  const label = { ownerLabel: args.ownerLabel };
   {
     const redirectUri = callbackUri();
     const state = base64url(randomBytes(24));

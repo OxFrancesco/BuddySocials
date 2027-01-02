@@ -102,26 +102,30 @@ async function forPostFor(ctx: QueryCtx, owner: string, postId: Id<"posts">) {
   return await withPosts(ctx, comments);
 }
 
-async function replyFor(ctx: MutationCtx, owner: string, args: { commentId: Id<"comments">; text: string }) {
+/** Returns false when an earlier reply is still on its way, and then this one is not sent. */
+async function replyFor(ctx: MutationCtx, owner: string, args: { commentId: Id<"comments">; text: string }): Promise<boolean> {
   const text = args.text.trim();
   if (text.length === 0) throw new Error("Write a reply first.");
   if (text.length > 2000) throw new Error("That reply is too long.");
   const comment = await ctx.db.get("comments", args.commentId);
   if (comment === null || comment.owner !== owner) throw new Error("Comment not found.");
-  if (comment.reply?.status === "sending") return;
+  if (comment.reply?.status === "sending") return false;
   await enforceRateLimit(ctx, "commentReply", owner);
   await ctx.db.patch("comments", comment._id, {
     state: "replied",
     reply: { text, at: Date.now(), status: "sending" },
   });
   await ctx.scheduler.runAfter(0, internal.sync.sendReply, { commentId: comment._id });
+  return true;
 }
 
-async function setDoneFor(ctx: MutationCtx, owner: string, args: { commentId: Id<"comments">; done: boolean }) {
+/** Returns false for a comment that was replied to, which stays replied. */
+async function setDoneFor(ctx: MutationCtx, owner: string, args: { commentId: Id<"comments">; done: boolean }): Promise<boolean> {
   const comment = await ctx.db.get("comments", args.commentId);
   if (comment === null || comment.owner !== owner) throw new Error("Comment not found.");
-  if (comment.reply !== undefined && comment.reply.status !== "failed") return;
+  if (comment.reply !== undefined && comment.reply.status !== "failed") return false;
   await ctx.db.patch("comments", comment._id, { state: args.done ? "done" : "open" });
+  return true;
 }
 
 export const reply = mutation({

@@ -152,10 +152,11 @@ export const removeProduct = mutation({
 });
 
 /** Takes back a request nobody has answered, or clears one that couldn't be done. A finished post is a draft, and is deleted there. */
-async function dismissFor(ctx: MutationCtx, owner: string, agentPostId: Id<"agentPosts">) {
+async function dismissFor(ctx: MutationCtx, owner: string, agentPostId: Id<"agentPosts">): Promise<boolean> {
   const post = await ctx.db.get("agentPosts", agentPostId);
-  if (post !== null && post.owner === owner && post.state !== "ready") await ctx.db.delete("agentPosts", post._id);
-  return null;
+  if (post === null || post.owner !== owner || post.state === "ready") return false;
+  await ctx.db.delete("agentPosts", post._id);
+  return true;
 }
 
 export const dismiss = mutation({
@@ -308,8 +309,10 @@ export const saveTrends = internalMutation({
         format: trend.format,
         posts: trend.posts.map((post): Infer<typeof trendPostValidator> => {
           if (!isTrendPlatform(post.platform) || !isPostLink(post.platform, post.url)) throw new Error(`${post.url} is not a link to a public ${post.platform} post.`);
-          for (const count of [post.views, post.likes]) if (count !== undefined && !(Number.isFinite(count) && count >= 0)) throw new Error("views and likes have to be numbers from zero up.");
-          return { ...post, text: words(post.text, "An example post's text", 2000).slice(0, 500), ...(post.author ? { author: post.author.trim().slice(0, 100) } : {}) };
+          const url = new URL(post.url).href;
+          if (url.length > 2000) throw new Error("A post's link can be up to 2000 characters.");
+          for (const count of [post.views, post.likes]) if (count !== undefined && !(count >= 0 && count <= 1e12)) throw new Error("views and likes have to be real counts, from zero up.");
+          return { ...post, url, text: words(post.text, "An example post's text", 2000).slice(0, 500), ...(post.author ? { author: post.author.trim().slice(0, 100) } : {}) };
         }),
       };
     });
@@ -349,6 +352,7 @@ export const savePost = internalMutation({
 
     const kinds = await Promise.all(args.mediaIds.map(async (id) => (await uploadFor(ctx, id))?.kind));
     if (kind === "images" && (kinds.length === 0 || kinds.some((found) => found !== "image"))) throw new Error("An image set needs 1 to 4 images in media_ids.");
+    if (kind === "text" && kinds.length > 0) throw new Error("A written post takes no media. Use kind images or video.");
     if (kind === "video" && (kinds.length !== 1 || kinds[0] !== "video")) throw new Error("A video post needs one video in media_ids.");
 
     const accounts = await ctx.db

@@ -132,6 +132,7 @@ test("an agent can start from its own conversation, and says why when it can't h
   expect((await tool("get_ideas")).requests).toEqual([]);
   const saved = await tool("save_idea_post", { product_id, kind: "text", format: "question", text: "Did you miss a day?" });
   expect(saved.targets).toEqual([{ platform: "linkedin", handle: "me", issues: [] }]);
+  await expect(tool("save_idea_post", { product_id, kind: "text", text: "With one", media_ids: [await upload()] })).rejects.toThrow("takes no media");
   await expect(tool("save_idea_post", { product_id, kind: "images", text: "No pictures" })).rejects.toThrow("An image set needs 1 to 4 images");
   await expect(tool("save_idea_post", { product_id, kind: "video", text: "A picture", media_ids: [await upload()] })).rejects.toThrow("A video post needs one video");
 
@@ -153,7 +154,9 @@ test("trends need links to real posts on the network they name", async () => {
   const save = (post: Record<string, unknown>) => tool("save_trends", { product_id, trends: [{ ...TREND, posts: [{ ...TREND.posts[0], ...post }] }] });
   await expect(save({ url: "https://tiktok.com.evil.example/@a/video/1" })).rejects.toThrow("is not a link to a public tiktok post");
   await expect(save({ platform: "youtube", url: "https://www.youtube.com/watch?v=1" })).rejects.toThrow("platform must be");
-  await expect(save({ views: -5 })).rejects.toThrow("numbers from zero up");
+  await expect(save({ views: -5 })).rejects.toThrow("from zero up");
+  await expect(save({ views: 1e300 })).rejects.toThrow("from zero up");
+  await expect(save({ url: `https://www.tiktok.com/@a/${"x".repeat(3000)}` })).rejects.toThrow("up to 2000 characters");
   expect(isPostLink("x", "https://x.com/a/status/1")).toBe(true);
   expect((["http://x.com/a", "https://x.com/", "https://a:b@x.com/a", "https://notx.com/a"] as const).filter((url) => isPostLink("x", url))).toEqual([]);
   expect(["http://localhost:3000", "https://127.0.0.1/", "https://10.0.0.1", "file:///etc/passwd", "https://a:b@x.com", "printer.local", "hello"].map(productUrl)).toEqual(Array(7).fill(null));
@@ -244,6 +247,8 @@ test("goals, comments, home screen, clean-up and connections work through the to
   expect((await tool("list_posts", { before: newest.publishedAt })).map((post: { text: string }) => post.text)).toEqual(["First"]);
   expect((await tool("get_post", { post_id: ids.first })).comments_list).toHaveLength(2);
   await tool("reply_to_comment", { comment_id: ids.comment, text: "Thanks" });
+  await expect(tool("reply_to_comment", { comment_id: ids.comment, text: "Again" })).rejects.toThrow("still being sent");
+  await expect(tool("set_comment_done", { comment_id: ids.comment })).rejects.toThrow("already has a reply");
   await tool("set_comment_done", { comment_id: ids.later });
   expect(await tool("list_comments")).toEqual([]);
   expect((await tool("list_comments", { open_only: false })).map((comment: { state: string }) => comment.state).sort()).toEqual(["done", "replied"]);
@@ -266,6 +271,45 @@ test("goals, comments, home screen, clean-up and connections work through the to
   expect(await t.run(async (ctx) => (await ctx.db.query("connectAttempts").take(2)).map((attempt) => [attempt.ownerLabel, attempt.client]))).toEqual([["me•••@test.dev", "desktop"]]);
   await tool("disconnect_account", { account_id: linkedin });
   expect((await tool("list_accounts")).map((account: { platform: string }) => account.platform)).toEqual(["tiktok"]);
+});
+
+test("a date that can't be counted never reaches the goals", async () => {
+  const { tool } = await setUp();
+  const save = (start_day: string, end_day: string) => tool("save_goal", { metric: "views", target: 10, period: "range", start_day, end_day });
+  await expect(save("2026-13-45", "2026-13-50")).rejects.toThrow("Pick a valid period.");
+  await expect(save("2027-02-28", "2027-02-30")).rejects.toThrow("Pick a valid period.");
+  await expect(save("2027-01-01", "9999-12-31")).rejects.toThrow("up to three years");
+  await save("2027-01-01", "2027-12-31");
+  expect((await tool("list_goals")).goals).toHaveLength(1);
+});
+
+test("a goal that stops repeating keeps its current week", async () => {
+  const { t, tool } = await setUp();
+  const { goal_id } = await tool("save_goal", { metric: "views", target: 10 });
+  const now = (await tool("list_goals")).goals[0].window;
+  await t.run((ctx) => ctx.db.patch("goals", goal_id, { startDay: "2026-11-02", endDay: "2026-11-08" }));
+  await tool("save_goal", { goal_id, repeat: false });
+  expect((await tool("list_goals")).goals[0]).toMatchObject({ repeat: false, window: now });
+});
+
+test("the best posts include the newest ones", async () => {
+  const { t, tool, linkedin } = await setUp();
+  await t.run(async (ctx) => {
+    for (let n = 0; n < 450; n++) await ctx.db.insert("posts", { owner: "me", accountId: linkedin, platform: "linkedin", kind: "text", native: {}, lastSyncedAt: 0, platformPostId: `${n}`, publishedAt: Date.now() - (450 - n) * 1000, counters: { views: n } });
+  });
+  expect((await tool("top_posts", { limit: 1 }))[0].views).toBe(449);
+});
+
+test("a connect link always names whose dashboard it is for, and fits the account", async () => {
+  const { t, tool, as } = await setUp();
+  // Signed in, but never recorded under an email.
+  await expect(as("nameless").tool("connect_account", { platform: "x" })).rejects.toThrow("sign in once with your email");
+  await expect(t.withIdentity({ tokenIdentifier: "blank", subject: "blank", issuer: "test" }).action(api.connect.begin, { platform: "x" })).rejects.toThrow("sign in once with your email");
+  expect(await t.run((ctx) => ctx.db.query("connectAttempts").take(5))).toEqual([]);
+  Object.assign(process.env, { LINKEDIN_CLIENT_ID: "x", LINKEDIN_CLIENT_SECRET: "x", LINKEDIN_DMA_CLIENT_ID: "x", LINKEDIN_DMA_CLIENT_SECRET: "x" });
+  const pageId = await t.run((ctx) => ctx.db.insert("accounts", { owner: "me", platform: "linkedin", source: "direct", app: "linkedinPages", platformAccountId: "urn:li:organization:1", handle: "co", displayName: "Co", status: "connected" }));
+  await expect(tool("connect_account", { platform: "linkedin", access: "linkedin_posts", account_id: pageId })).rejects.toThrow("not a Page");
+  for (const name of ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "LINKEDIN_DMA_CLIENT_ID", "LINKEDIN_DMA_CLIENT_SECRET"]) delete process.env[name];
 });
 
 test("nobody can read or change what belongs to someone else", async () => {
@@ -293,9 +337,9 @@ test("nobody can read or change what belongs to someone else", async () => {
     ["sync_accounts", { account_id: linkedin }],
     ["disconnect_account", { account_id: linkedin }],
     ["delete_all_my_data", { confirm_email: "me@test.dev" }],
+    ["remove_request", { request_id: requestId }],
   ];
   for (const [name, args] of refused) expect(await stranger(name, args).then(() => `${name} worked`, () => "refused")).toBe("refused");
-  await stranger("remove_request", { request_id: requestId });
   await stranger("delete_goal", { goal_id });
   expect(await stranger("get_ideas")).toEqual({ requests: [], products: [], posts: [] });
   expect(await t.run(async (ctx) => JSON.stringify([await ctx.db.query("products").take(9), await ctx.db.query("agentPosts").take(9), await ctx.db.query("goals").take(9), await ctx.db.query("comments").take(9), await ctx.db.query("accounts").take(9)]))).toBe(before);

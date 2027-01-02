@@ -22,7 +22,7 @@ Every command prints JSON.
   --file <path>     Upload a file and attach it, on commands that take media
   --cover-file <path>
   --json <file|->   Read the options from a JSON file, or from standard input with -
-  --yes             Needed for commands that post in public or delete something
+  --yes             Needed for commands that post, schedule, change something in public or delete
   --server <name>   production, dev or an address. The last one you signed in to is used otherwise`;
 
 const TYPES: Record<string, string> = {
@@ -114,9 +114,16 @@ function describe(tool: Tool): string {
     return `  --${dashed(name)} <${kind}>${required.has(name) ? "  (required)" : ""}${property.description ? `\n      ${property.description}` : ""}`;
   });
   const files = takesFiles(tool) ? ["  --file <path>\n      Uploads a file and uses it here."] : [];
-  const yes = tool.annotations?.destructiveHint ? ["  --yes  (required)\n      This posts in public or deletes something."] : [];
+  const yes =
+    "scheduled_for" in tool.inputSchema.properties ? ["  --yes  (required when it schedules)\n      The post goes out in public at that time."]
+    : tool.annotations?.destructiveHint ? ["  --yes  (required)\n      This changes something in public or deletes it."]
+    : [];
   return [`buddysocials-cli ${dashed(tool.name)}`, "", tool.description, "", ...rows, ...files, ...yes].join("\n");
 }
+
+/** Scheduling is public too, only later. Taking a schedule off never is. */
+const needsYes = (tool: Tool, args: Record<string, unknown>) =>
+  "scheduled_for" in tool.inputSchema.properties ? (args["scheduled_for"] ?? null) !== null : tool.annotations?.destructiveHint === true;
 
 const takesFiles = (tool: Tool) => "media_ids" in tool.inputSchema.properties || "media_id" in tool.inputSchema.properties;
 
@@ -148,8 +155,8 @@ async function run(server: string, tool: Tool, options: Options) {
   const missing = required.filter((name) => !(name in args) && !(name === "media_id" && files.length > 0));
   if (missing.length > 0) throw new Problem(`Missing ${missing.map((name) => `--${dashed(name)}`).join(", ")}. See buddysocials-cli ${dashed(tool.name)} --help.`);
   // Asked before anything is uploaded or sent.
-  if (tool.annotations?.destructiveHint && !options.flags.has("yes")) {
-    throw new Problem(`Nothing was done. ${dashed(tool.name)} posts in public or deletes something. Run it again with --yes to go ahead:\n${JSON.stringify({ ...args, ...(files.length > 0 ? { files } : {}) }, null, 2)}`);
+  if (needsYes(tool, args) && !options.flags.has("yes")) {
+    throw new Problem(`Nothing was done. ${dashed(tool.name)} changes something in public or deletes it. Run it again with --yes to go ahead:\n${JSON.stringify({ ...args, ...(files.length > 0 ? { files } : {}) }, null, 2)}`);
   }
   const uploaded: string[] = [];
   for (const file of files) uploaded.push((await upload(server, file)).media_id);
@@ -179,7 +186,7 @@ async function main(argv: string[]) {
   const at = rest.findIndex((arg) => arg === "--server" || arg.startsWith("--server="));
   const server = serverUrl(at < 0 ? undefined : rest[at]!.includes("=") ? rest[at]!.slice(9) : rest[at + 1]);
   if (command === "logout") {
-    process.stderr.write(logout(server) ? `Signed out of ${server}.\n` : `You weren't signed in to ${server}.\n`);
+    process.stderr.write((await logout(server)) ? `Signed out of ${server}.\n` : `You weren't signed in to ${server}.\n`);
     return;
   }
   if (command === "status") {

@@ -151,8 +151,8 @@ buddysocials-cli save-draft --text "Hello" --account-ids <id> --file photo.jpg
 buddysocials-cli publish-draft --draft-id <id> --yes
 ```
 
-It keeps its sign-in in `~/.config/buddysocials/cli.json`. Commands that post in public or delete something
-do nothing without `--yes`.
+It keeps its sign-in in `~/.config/buddysocials/cli.json`. Commands that post, schedule, change
+something in public or delete do nothing without `--yes`.
 
 ## Meta App Review
 
