@@ -114,6 +114,12 @@ export const TOOLS: readonly Tool[] = [
         cover_id: coverId,
         scheduled_for: scheduledForProp,
         draft_id: { type: "string", description: "Omit to create a new draft." },
+        base: {
+          type: "object",
+          properties: { title: { type: ["string", "null"] }, platform_text: { type: "object", additionalProperties: { type: "string" } } },
+          additionalProperties: false,
+          description: "Only for a draft in the content library, when you change its title or platform_text: what get_draft returned for both. If someone changed one since, nothing is saved.",
+        },
       },
       required: ["text", "account_ids"],
       additionalProperties: false,
@@ -122,8 +128,13 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "delete_draft",
     annotations: FINAL,
-    description: "Deletes a draft (and cancels any pending schedule). Posts already published stay on their platforms. A draft with a piece belongs to the content library, and its notes and files go too.",
-    inputSchema: { type: "object", properties: { draft_id: { type: "string" } }, required: ["draft_id"], additionalProperties: false },
+    description: "Deletes a draft (and cancels any pending schedule). Posts already published stay on their platforms. A draft with a library_stage is in the content library, and its notes and files go too.",
+    inputSchema: {
+      type: "object",
+      properties: { draft_id: { type: "string" }, with_library_piece: { type: "boolean", description: "Needed for a draft in the content library, once the person knows its notes and files go too." } },
+      required: ["draft_id"],
+      additionalProperties: false,
+    },
   },
   {
     name: "schedule_draft",

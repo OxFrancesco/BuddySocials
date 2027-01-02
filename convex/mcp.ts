@@ -327,18 +327,25 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       });
     }
     case "list_drafts":
-      return await ctx.runQuery(internal.drafts.listInternal, { owner });
+      // A piece's notes can be long, so only get_draft and get_library_piece carry them.
+      return (await ctx.runQuery(internal.drafts.listInternal, { owner })).map(({ piece, ...draft }) => ({ ...draft, library_stage: piece?.stage ?? null }));
     case "get_draft": {
       const found = await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: draftId(args["draft_id"]) });
       if (found === null) throw new Error("Draft not found.");
       return found;
     }
     case "save_draft": {
-      const attached = await media(ctx, owner, args["media_ids"]);
       const title = optionalTitle(args["title"]);
       const platformText = optionalPlatformText(args["platform_text"]);
       const youtubeVisibility = optionalYoutubeVisibility(args["youtube_visibility"]);
       const scheduledFor = parseTimestamp(args["scheduled_for"]);
+      const base = args["base"] === undefined ? undefined : object(args["base"], "base");
+      if (args["draft_id"] !== undefined && base === undefined && (title !== undefined || platformText !== undefined)) {
+        const current = await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: draftId(args["draft_id"]) });
+        // Its page edits it too, and an old copy must not undo that.
+        if (current?.piece) throw new Error("This draft is in the content library. Pass base with the title and platform_text you read from get_draft.");
+      }
+      const attached = await media(ctx, owner, args["media_ids"]);
       const id = await ctx.runMutation(internal.drafts.saveInternal, {
         owner,
         ...(title !== undefined ? { title } : {}),
@@ -349,6 +356,7 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
         ...(attached ? { mediaIds: attached } : {}),
         ...(await cover(ctx, owner, args["cover_id"])),
         ...(args["draft_id"] !== undefined ? { draftId: draftId(args["draft_id"]) } : {}),
+        ...(base ? { base: { title: optionalTitle(base["title"]) ?? null, platformText: optionalPlatformText(base["platform_text"]) ?? {} } } : {}),
       });
       if (scheduledFor === null) {
         await ctx.runMutation(internal.drafts.cancelScheduleInternal, { owner, draftId: id });
@@ -357,9 +365,15 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
       }
       return { draft_id: id, ...(scheduledFor !== undefined ? { scheduled_for: scheduledFor } : {}) };
     }
-    case "delete_draft":
-      await ctx.runMutation(internal.drafts.removeInternal, { owner, draftId: draftId(args["draft_id"]) });
+    case "delete_draft": {
+      const id = draftId(args["draft_id"]);
+      const withPiece = args["with_library_piece"] === true;
+      if (!withPiece && (await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: id }))?.piece) {
+        throw new Error("Nothing was deleted. This draft is in the content library, and its notes and files would go too. If the person wants that, pass with_library_piece true.");
+      }
+      await ctx.runMutation(internal.drafts.removeInternal, { owner, draftId: id, ...(withPiece ? { withPiece } : {}) });
       return { deleted: true };
+    }
     case "schedule_draft": {
       const id = draftId(args["draft_id"]);
       const at = parseTimestamp(args["scheduled_for"]);

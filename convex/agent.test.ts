@@ -298,11 +298,22 @@ test("the content library can be planned and edited by an agent", async () => {
   await expect(tool("edit_library_piece", { slug: "launch", changes: { stage: "released" }, base: { stage: "draft" } })).rejects.toThrow("Someone changed this");
   await expect(tool("edit_library_piece", { slug: "launch", changes: { slug: "x" }, base: {} })).rejects.toThrow("changes takes title");
   // It waits in Drafts for no account, so nothing can go out by itself.
-  expect(await tool("list_drafts")).toMatchObject([{ title: "Launch", status: "draft", targets: [] }]);
+  const [draft] = await tool("list_drafts");
+  expect(draft).toMatchObject({ title: "Launch", status: "draft", targets: [], library_stage: "ready" });
+  expect(draft.piece).toBeUndefined();
+  const change = { draft_id: draft._id, text: "", account_ids: [], title: "Lift-off" };
+  await expect(tool("save_draft", change)).rejects.toThrow("Pass base");
+  await tool("save_draft", { ...change, base: { title: "Launch", platform_text: { x: "Hello" } } });
+  // An old copy can't undo that.
+  await expect(tool("save_draft", { ...change, title: "Launch day", base: { title: "Launch", platform_text: { x: "Hello" } } })).rejects.toThrow();
+  expect(await tool("get_library_piece", { slug: "launch" })).toMatchObject({ title: "Lift-off", post_x: "Hello" });
+  await expect(tool("delete_draft", { draft_id: draft._id })).rejects.toThrow("Nothing was deleted.");
   const stranger = as("stranger").tool;
   expect(await stranger("list_library")).toEqual([]);
   await expect(stranger("get_library_file", { name: "launch.pdf" })).rejects.toThrow("no file");
   await expect(stranger("edit_library_piece", { slug: "launch", changes: { stage: "draft" }, base: { stage: "ready" } })).rejects.toThrow("no piece");
+  await tool("delete_draft", { draft_id: draft._id, with_library_piece: true });
+  expect(await tool("list_library")).toEqual([]);
 });
 
 test("a date that can't be counted never reaches the goals", async () => {
