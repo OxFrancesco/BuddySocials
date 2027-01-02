@@ -95,14 +95,14 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <h1>Privacy <em>policy</em></h1>
   <p class="updated">Last updated 27 December 2026</p>
 
-  <p>BuddySocials is run by TTFunnel, Inc. ("we"), 2810 N Church St, STE 91613, Wilmington, DE 19802, USA. This policy covers the BuddySocials Android app, the desktop app, the MCP server and this website. Questions go to <a href="mailto:privacy@ttfunnel.ai">privacy@ttfunnel.ai</a>.</p>
+  <p>BuddySocials is run by TTFunnel, Inc. ("we"), 2810 N Church St, STE 91613, Wilmington, DE 19802, USA. This policy covers the BuddySocials Android app, the desktop app, the MCP server, the <code>buddysocials-cli</code> command line tool and this website. Questions go to <a href="mailto:privacy@ttfunnel.ai">privacy@ttfunnel.ai</a>.</p>
 
   <p>BuddySocials shows the stats, posts and comments of the social accounts you connect, and lets you write and publish posts to them. We use your data to run those features for you. We don't sell it, we don't show ads, and we don't use it to train AI models.</p>
 
   <h2>What we store</h2>
 
   <h3>Your BuddySocials sign-in</h3>
-  <p>You sign in with Clerk. We keep the stable user ID Clerk gives us and your verified email address. The email lets an AI assistant you connect to the MCP server find your data.</p>
+  <p>You sign in with Clerk. We keep the stable user ID Clerk gives us and your verified email address. The email lets the MCP server and <code>buddysocials-cli</code> match your sign-in to your data.</p>
 
   <h3>Connected accounts</h3>
   <p>For each YouTube, Instagram, TikTok, X, LinkedIn or Facebook account you connect, we store its platform ID, handle, display name, follower count, the permissions you granted, and when it last synced.</p>
@@ -122,7 +122,7 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <ul>
     <li>Drafts: text, per-platform text, title, YouTube visibility, the accounts they go to, a scheduled time, and the result of each publish.</li>
     <li>Images and videos you upload for drafts, including video covers. Uploads no draft uses are deleted after the number of days you choose in settings.</li>
-    <li>Ideas: the link of the website or app you add, what we read on its page, the public posts and trends we found for it, the posts you asked for with any note you wrote, and what the AI work cost each day.</li>
+    <li>Ideas: the link of the website or app you add, what your agent saves from its page, the public posts and trends your agent saves for it, and the post requests you leave with any note you write.</li>
     <li>Goals, your home screen layout, and settings.</li>
     <li>Home screen widget keys. We store only a hash of each key.</li>
   </ul>
@@ -134,25 +134,20 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <p>The desktop app's Studio runs Claude Code on your own computer, under your own Claude account. Your conversations with Claude stay on your computer and with Anthropic under your agreement with them. We don't receive them. BuddySocials stores only what Claude saves through the app, such as a draft, and the ID of the Claude session linked to that draft.</p>
   <p>The desktop app keeps your sign-in in your operating system's keychain.</p>
 
-  <h2>The MCP server</h2>
-  <p>If you connect an AI assistant to the BuddySocials MCP server, you sign in to it through WorkOS AuthKit. That assistant can then read your accounts, stats, posts, comments, drafts and Ideas. It can save, delete, schedule and publish drafts, publish posts, use Ideas, add images and videos, and change the title, description, thumbnail or visibility of your YouTube videos. It acts only for the signed-in user.</p>
+  <h2>The MCP server and command line tool</h2>
+  <p>If you connect an AI agent to the BuddySocials MCP server or use the <code>buddysocials-cli</code> command line tool, you sign in through WorkOS AuthKit. The command line tool keeps your sign-in in a file on your computer that only your user account can read. A connected agent can do everything you can do in the apps. It can read your accounts, stats, posts, comments, drafts, goals, home screen layout and Ideas. It can save, delete, schedule and publish drafts, publish posts, reply to comments, manage your goals and home screen, and add and clean up media. It can start connecting an account, which only you can finish, and disconnect accounts. It can change the title, description, thumbnail or visibility of your YouTube videos. It can also delete all your data, which needs your email address typed as confirmation. You choose the agent, and it acts as you and only for you. Anything it reads goes to the company that runs it, under that company's terms.</p>
 
   <h2 id="ideas">Ideas</h2>
-  <p>Ideas suggests posts for a website or app you add, and drafts them when you ask. What it makes is saved as a draft. It uses these services:</p>
-  <ul>
-    <li><strong>Context.dev</strong> reads the page you add and looks up public posts on TikTok and Instagram. It gets the page's link and the search topics.</li>
-    <li><strong>Exa</strong> looks up public posts on LinkedIn. It gets the search topics.</li>
-    <li><strong>OpenRouter</strong> passes our requests to AI models, currently Google's Gemini models. They get the link and text of the page you added, a picture from it, the public posts we found, any note you wrote, and the text of up to six of your own recent posts from Instagram, Facebook, LinkedIn and X, so drafts sound like you.</li>
-  </ul>
-  <p>Ideas doesn't add your name, email address, handles, stats or comments to these requests, and it sends nothing from your connected YouTube and TikTok accounts. We only allow AI providers that don't train on the requests. They may keep requests and answers for up to 90 days, only to detect and investigate abuse.</p>
-  <p>For each public post it shows you, Ideas stores the link, the text, the author's name or handle, the date, and the view and like counts.</p>
+  <p>BuddySocials has no AI of its own. Ideas lets you add a website or app link and leave requests for an AI agent you connect through the MCP server or <code>buddysocials-cli</code>. When you ask your agent to handle those requests, it reads the product page, finds public posts with its own tools, writes text, makes pictures and saves the results in BuddySocials. What an agent makes for Ideas is saved as a draft, and saving it publishes nothing.</p>
+  <p>BuddySocials doesn't send Ideas requests to any AI or search provider. Whatever your agent reads or searches goes to the company that runs your agent and any tools it uses, under their terms.</p>
+  <p>We store what you and your agent save in Ideas: the product link, what your agent records from its page, the trends and public posts it saves, and any post requests or notes you leave. For each public post shown in Ideas, we store the link, the text, the author's name or handle, the date, and the view and like counts.</p>
 
   <h2>How we use it</h2>
   <ul>
     <li>To show your stats, posts and comments in the apps and widgets.</li>
     <li>To sync each account on a schedule, about every hour (once a day if you stop opening the app), and when you ask.</li>
-    <li>To publish posts, send replies, upload videos and change YouTube video settings when you or an assistant you connected asks.</li>
-    <li>To find ideas and draft posts when you use Ideas.</li>
+    <li>To publish posts, send replies, upload videos and change YouTube video settings when you ask, including through a connected agent or <code>buddysocials-cli</code>.</li>
+    <li>To store your Ideas links, requests, trends and saved drafts so you and your connected agent can work on them.</li>
     <li>To diagnose errors. Server logs can contain account IDs and error messages from the platforms.</li>
   </ul>
 
@@ -161,11 +156,10 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
     <li><strong>Convex</strong> hosts our database and server code, in the United States.</li>
     <li><strong>Cloudflare</strong> stores and delivers the images and videos you upload.</li>
     <li><strong>Clerk</strong> runs sign-in for the apps.</li>
-    <li><strong>WorkOS</strong> runs sign-in for the MCP server.</li>
-    <li><strong>Context.dev</strong>, <strong>Exa</strong>, <strong>OpenRouter</strong> and <strong>Google</strong> do the work behind <a href="#ideas">Ideas</a>.</li>
+    <li><strong>WorkOS</strong> runs sign-in for the MCP server and <code>buddysocials-cli</code>.</li>
     <li>The platforms you connect (Google/YouTube, Meta for Instagram and Facebook, TikTok, X, LinkedIn) receive the requests we make for you, under their own privacy policies.</li>
   </ul>
-  <p>We share data with nobody else, except when the law requires it.</p>
+  <p>We share data with nobody else, except the AI agents you connect yourself or when the law requires it.</p>
 
   <h2 id="google">YouTube and Google data</h2>
   <p>BuddySocials uses YouTube API Services. By connecting a YouTube channel you agree to the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a>, and Google's handling of your data is covered by the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>.</p>
@@ -188,7 +182,7 @@ footer a:hover, footer a[aria-current="page"] { color: var(--foreground); }
   <ul>
     <li>Account data and tokens stay while the account is connected. Disconnecting an account deletes its token, posts, metrics and comments.</li>
     <li>Unused uploads go after the number of days you set.</li>
-    <li>Removing a website or app from Ideas deletes what we read, found and stored for it. Drafts it already made stay until you delete them.</li>
+    <li>Removing a website or app from Ideas deletes the link, page details, trends and post requests stored for it. Drafts already saved stay until you delete them.</li>
     <li>Deleting your BuddySocials account deletes everything listed above. Copies in database backups expire within 30 days.</li>
   </ul>
 
