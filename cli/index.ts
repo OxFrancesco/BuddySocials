@@ -15,7 +15,7 @@ const USAGE = `buddysocials-cli <command> [options]
   status                                Show the server and whether you're signed in
   commands                              List every command
   <command> --help                      Show a command's options
-  upload <file>...                      Upload images or videos and get their media IDs
+  upload <file>...                      Upload files and get their media IDs
 
 Every command prints JSON.
 
@@ -94,8 +94,9 @@ function convert(name: string, property: Property, given: string[]): unknown {
   throw new Problem(`--${dashed(name)} has to be a number.`);
 }
 
-async function upload(server: string, path: string): Promise<{ media_id: string; file: string }> {
-  const type = TYPES[extname(path).toLowerCase()];
+/** `any` also takes files that go with a library piece, such as captions, which the store keeps without a type of their own. */
+async function upload(server: string, path: string, any = false): Promise<{ media_id: string; file: string }> {
+  const type = TYPES[extname(path).toLowerCase()] ?? (any ? "application/octet-stream" : undefined);
   if (!type) throw new Problem(`${path}: use a JPEG, PNG, WebP, GIF, MP4 or MOV file.`);
   const size = statSync(path, { throwIfNoEntry: false })?.size;
   if (size === undefined) throw new Problem(`${path} doesn't exist.`);
@@ -197,7 +198,7 @@ async function main(argv: string[]) {
     const { words } = parse(rest, own);
     if (words.length === 0) throw new Problem("Name a file to upload.");
     const done = [];
-    for (const path of words) done.push(await upload(server, path));
+    for (const path of words) done.push(await upload(server, path, true));
     print(done);
     return;
   }

@@ -79,6 +79,9 @@ pub struct DraftEdit {
     pub editing: Option<media::Edit>,
     /// Files are being dragged over the draft.
     pub drop_over: bool,
+    /// For a piece of the content library: its title and post texts when last opened or saved. Its page edits them too, and
+    /// with these the server keeps what changed there meanwhile.
+    pub base: Option<Json>,
 }
 
 impl DraftEdit {
@@ -100,6 +103,7 @@ impl DraftEdit {
             cover: None,
             editing: None,
             drop_over: false,
+            base: None,
         }
     }
 
@@ -200,6 +204,9 @@ impl DraftEdit {
         });
         if let Some(id) = &self.id {
             draft["draftId"] = json!(id);
+            if let Some(base) = &self.base {
+                draft["base"] = base.clone();
+            }
         }
         if let Some(records) = media::records(self) {
             draft["media"] = json!(records);
@@ -447,8 +454,11 @@ fn absorb(s: &mut App) -> (bool, Vec<String>) {
             Event::Uploaded { key, result } => media::uploaded(s, key, result),
             Event::CoverUploaded { key, result } => media::cover_uploaded(s, key, result),
             Event::Downloaded { key, result } => media::downloaded(s, key, result),
-            Event::DraftSaved(id) => {
+            Event::DraftSaved(id, sent) => {
                 if let Some(edit) = &mut s.draft {
+                    if edit.base.is_some() && edit.id.as_deref() == Some(id.as_str()) {
+                        edit.base = Some(studio::base_of(&sent));
+                    }
                     if edit.id.is_none() {
                         edit.id = Some(id);
                     }

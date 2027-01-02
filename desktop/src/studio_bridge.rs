@@ -41,6 +41,7 @@ pub struct ActiveDraftSnapshot {
     pub accounts: Vec<String>,
     pub media: Vec<Json>,
     pub cover_storage_id: Option<String>,
+    pub base: Option<Json>,
 }
 
 /// Live update applied straight back into the Studio editor when Claude edits or creates a draft.
@@ -523,6 +524,9 @@ async fn call_tool(
             });
             if let Some(id) = &explicit_id {
                 payload["draftId"] = json!(id);
+                if let Some(base) = existing.as_ref().filter(|active| active.id.as_deref() == Some(id.as_str())).and_then(|active| active.base.as_ref()) {
+                    payload["base"] = base.clone();
+                }
             }
             if let Some(active) = &existing {
                 if !active.media.is_empty() && explicit_id.is_none() {

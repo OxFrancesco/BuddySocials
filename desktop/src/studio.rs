@@ -198,6 +198,11 @@ pub fn new_draft(s: &mut App) {
     s.draft = Some(DraftEdit::new(None, "", default_accounts));
 }
 
+/// The fields a piece's page edits too, as they were in `draft`.
+pub fn base_of(draft: &Json) -> Json {
+    json!({ "title": draft["title"], "platformText": if draft["platformText"].is_object() { draft["platformText"].clone() } else { json!({}) } })
+}
+
 /// Opens a saved Convex draft record inside the Studio editor.
 pub fn open_saved_draft(s: &mut App, draft: &Json) {
     let id = draft["_id"].as_str().map(str::to_string);
@@ -224,6 +229,7 @@ pub fn open_saved_draft(s: &mut App, draft: &Json) {
     }
     opened.media = media::open_saved(s, &draft["media"]);
     opened.cover = media::open_saved_cover(s, &draft["cover"]);
+    opened.base = draft["piece"].is_object().then(|| base_of(draft));
     s.draft = Some(opened);
 }
 
@@ -240,6 +246,11 @@ pub fn open_draft_by_id(s: &mut App, draft_id: &str) {
 
 /// Applies a live draft edit coming back from Claude Code via the loopback MCP bridge.
 pub fn apply_patch(s: &mut App, patch: DraftPatch) {
+    let saved = json!({ "title": patch.title, "platformText": patch.platform_text });
+    let is_piece = s
+        .query("drafts:list", json!({}))
+        .and_then(Json::as_array)
+        .is_some_and(|drafts| drafts.iter().any(|draft| draft["_id"] == patch.draft_id.as_str() && draft["piece"].is_object()));
     let replace = patch.open_if_different
         || s.draft.is_none()
         || s.draft.as_ref().and_then(|d| d.id.as_deref()) == Some(patch.draft_id.as_str());
@@ -265,6 +276,9 @@ pub fn apply_patch(s: &mut App, patch: DraftPatch) {
             edit.platform_text.insert(platform, TextEdit::new(&text));
         }
         edit.confirming = false;
+    }
+    if let Some(edit) = s.draft.as_mut().filter(|_| is_piece) {
+        edit.base = Some(base_of(&saved));
     }
     s.studio.thread.draft_id = s.draft.as_ref().and_then(|d| d.id.clone());
 }
@@ -297,6 +311,7 @@ pub fn sync_snapshot(s: &App) {
         accounts: d.accounts.clone(),
         media: d.media.iter().filter_map(|m| m.saved.clone()).collect(),
         cover_storage_id: d.cover.as_ref().and_then(|c| c.storage_id.clone()),
+        base: d.base.clone(),
     });
     backend.set_snapshot(Snapshot { accounts, drafts, posts, comments, active_draft });
 }

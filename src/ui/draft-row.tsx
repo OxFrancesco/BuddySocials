@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
+import { STAGE_LABEL } from "@shared/library";
 import { useColors } from "@/theme";
 import { Icon, type IconName } from "./icon";
 import { PostPicture, arch } from "./picture";
@@ -66,7 +67,8 @@ export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit
   const status = draft.status === "draft" ? null : DRAFT_STATUS[draft.status];
   const scheduled = draft.scheduledFor ? scheduledParts(draft.scheduledFor) : null;
   const customCount = Object.keys(draft.platformText ?? {}).length;
-  const picture = draft.media.find((item) => item.kind === "image")?.url ?? draft.cover?.url ?? null;
+  const picture = draft.media.find((item) => item.kind === "image")?.url ?? draft.cover?.url ?? draft.piece?.poster ?? null;
+  const stage = draft.piece && draft.piece.stage !== "draft" && !status ? STAGE_LABEL[draft.piece.stage] : null;
   return (
     <Swipeable
       ref={swipe}
@@ -95,7 +97,7 @@ export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit
       <Pressable
         testID={`draft-${draft._id}`}
         accessibilityRole="button"
-        accessibilityLabel={status ? `${heading}, ${status.label}${scheduled ? ` ${scheduled.day} ${scheduled.time}` : ""}` : heading}
+        accessibilityLabel={status ? `${heading}, ${status.label}${scheduled ? ` ${scheduled.day} ${scheduled.time}` : ""}` : stage ? `${heading}, ${stage}` : heading}
         accessibilityActions={canDelete ? [{ name: "delete", label: "Delete" }] : undefined}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === "delete") onDelete();
@@ -120,7 +122,8 @@ export function DraftRow({ draft, onEdit, onDelete }: { draft: DraftView; onEdit
             ))}
             {draft.media.length > 0 ? <Small>{draft.media[0]?.kind === "video" ? "Video" : `${draft.media.length} img`}</Small> : null}
             {customCount > 0 ? <Small>{customCount} tailored</Small> : null}
-            {status && !scheduled ? (
+            {stage ? <Word tone={draft.piece?.stage === "ready" ? "good" : "info"}>{stage}</Word> : null}
+          {status && !scheduled ? (
               <Word testID={`draft-status-${draft._id}`} tone={status.tone}>
                 {status.label}
               </Word>

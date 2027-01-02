@@ -100,26 +100,6 @@ export const listInternal = internalQuery({
   handler: async (ctx, args) => listFor(ctx, args.owner),
 });
 
-/**
- * Takes away the made-up accounts that older versions could add, with everything synced for them.
- * Run it once on each deployment: `bunx convex run accounts:purgeDemo`. After that, "demo" can leave the schema.
- */
-export const purgeDemo = internalMutation({
-  args: { cursor: v.optional(v.string()) },
-  handler: async (ctx, args) => {
-    const page = await ctx.db.query("accounts").paginate({ numItems: 200, cursor: args.cursor ?? null });
-    let removed = 0;
-    for (const account of page.page) {
-      if (account.source !== "demo") continue;
-      await ctx.db.delete("accounts", account._id);
-      await ctx.scheduler.runAfter(0, internal.accounts.purgeAccountData, { accountId: account._id });
-      removed += 1;
-    }
-    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.accounts.purgeDemo, { cursor: page.continueCursor });
-    return { removed, done: page.isDone };
-  },
-});
-
 /** Brings a post that just went out into Published. A sync already running may have read the list before, so this tries once more after it. */
 export const syncAfterPost = internalMutation({
   args: { accountId: v.id("accounts"), last: v.optional(v.boolean()) },

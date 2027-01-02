@@ -36,6 +36,7 @@ import type * as lib_signedRequest from "../lib/signedRequest.js";
 import type * as lib_slides from "../lib/slides.js";
 import type * as lib_syncState from "../lib/syncState.js";
 import type * as lib_youtubeViews from "../lib/youtubeViews.js";
+import type * as library from "../library.js";
 import type * as mcp from "../mcp.js";
 import type * as media from "../media.js";
 import type * as mediaImport from "../mediaImport.js";
@@ -94,6 +95,7 @@ declare const fullApi: ApiFromModules<{
   "lib/slides": typeof lib_slides;
   "lib/syncState": typeof lib_syncState;
   "lib/youtubeViews": typeof lib_youtubeViews;
+  library: typeof library;
   mcp: typeof mcp;
   media: typeof media;
   mediaImport: typeof mediaImport;

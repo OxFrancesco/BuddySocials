@@ -11,7 +11,7 @@ import { isPostLink, productUrl } from "../shared/agent";
 /** Agents do the work in Ideas, so these tests act as one, through the same tools the MCP server and the CLI use. */
 
 const modules = Object.fromEntries(
-  ["accounts", "agent", "comments", "compliance", "connect", "connectStore", "dashboard", "drafts", "goals", "layouts", "mcp", "media", "profiles", "slides"].map((name) => [`./${name}.ts`, () => import(`./${name}`)]),
+  ["accounts", "agent", "comments", "compliance", "connect", "connectStore", "dashboard", "drafts", "goals", "layouts", "library", "mcp", "media", "profiles", "slides"].map((name) => [`./${name}.ts`, () => import(`./${name}`)]),
 );
 modules["./_generated/api.js"] = () => import("./_generated/api");
 
@@ -224,6 +224,8 @@ test("every feature of the apps has a tool", () => {
   expect(functions.sort()).toEqual(Object.keys(covered).sort());
   const names = new Set(TOOLS.map((tool) => tool.name));
   expect(Object.values(covered).filter((tool) => !tool.startsWith("(") && !names.has(tool))).toEqual([]);
+  // The library's page writes over HTTP, so its functions are named here too.
+  expect([...readFileSync(join(import.meta.dir, "library.ts"), "utf8").matchAll(/^export const (\w+) = internal/gm)].map((match) => match[1])).toEqual(["list", "file", "add", "edit", "addNoteFile", "uploadLink"]);
 });
 
 test("goals, comments, home screen, clean-up and connections work through the tools", async () => {
@@ -271,6 +273,36 @@ test("goals, comments, home screen, clean-up and connections work through the to
   expect(await t.run(async (ctx) => (await ctx.db.query("connectAttempts").take(2)).map((attempt) => [attempt.ownerLabel, attempt.client]))).toEqual([["me•••@test.dev", "desktop"]]);
   await tool("disconnect_account", { account_id: linkedin });
   expect((await tool("list_accounts")).map((account: { platform: string }) => account.platform)).toEqual(["tiktok"]);
+});
+
+test("the content library can be planned and edited by an agent", async () => {
+  const { tool, upload, as } = await setUp();
+  const receiptOf = async (type: string) => ((await (await fetch((await tool("create_media_upload")).upload_url, { method: "POST", headers: { "content-type": type }, body: PIXEL })).json()) as { storageId: string }).storageId;
+  const piece = {
+    slug: "launch", title: "Launch", kind: "carousel", series: "Month one", notes: "See ![](/content/media/launch-sketch.png)", post_x: "Hello",
+    files: [
+      { name: "launch-1.png", role: "slide", media_id: await receiptOf("image/png"), text: "One" },
+      { name: "launch-sketch.png", role: "note", media_id: await receiptOf("image/png") },
+      { name: "launch.pdf", role: "download", media_id: await receiptOf("application/octet-stream"), mime_type: "application/pdf", text: "The plan" },
+    ],
+  };
+  await tool("add_library_piece", piece);
+  await expect(tool("add_library_piece", piece)).rejects.toThrow("already exists");
+  await expect(tool("add_library_piece", { ...piece, slug: "other", files: [{ name: "x.png", role: "note", media_id: await upload() }] })).rejects.toThrow("The notes don't link to");
+  expect(await tool("list_library", { stage: "draft" })).toMatchObject([{ slug: "launch", stage: "draft" }]);
+  expect(await tool("list_library", { stage: "ready" })).toEqual([]);
+  expect(await tool("get_library_file", { name: "launch.pdf" })).toMatchObject({ mimeType: "application/pdf" });
+
+  await expect(tool("edit_library_piece", { slug: "launch", changes: { stage: "ready" }, base: {} })).rejects.toThrow("base needs stage");
+  expect(await tool("edit_library_piece", { slug: "launch", changes: { stage: "ready", hook: "Look" }, base: { stage: "draft", hook: "" } })).toMatchObject({ stage: "ready", hook: "Look", post_x: "Hello" });
+  await expect(tool("edit_library_piece", { slug: "launch", changes: { stage: "released" }, base: { stage: "draft" } })).rejects.toThrow("Someone changed this");
+  await expect(tool("edit_library_piece", { slug: "launch", changes: { slug: "x" }, base: {} })).rejects.toThrow("changes takes title");
+  // It waits in Drafts for no account, so nothing can go out by itself.
+  expect(await tool("list_drafts")).toMatchObject([{ title: "Launch", status: "draft", targets: [] }]);
+  const stranger = as("stranger").tool;
+  expect(await stranger("list_library")).toEqual([]);
+  await expect(stranger("get_library_file", { name: "launch.pdf" })).rejects.toThrow("no file");
+  await expect(stranger("edit_library_piece", { slug: "launch", changes: { stage: "draft" }, base: { stage: "ready" } })).rejects.toThrow("no piece");
 });
 
 test("a date that can't be counted never reaches the goals", async () => {

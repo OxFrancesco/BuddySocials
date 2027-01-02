@@ -277,6 +277,7 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
       if (deliveries.length === 100) return true;
       for (const item of draft.media) await discard(ctx, item.storageId);
       if (draft.cover) await discard(ctx, draft.cover.storageId);
+      for (const file of draft.piece?.files ?? []) await discard(ctx, file.storageId);
       await ctx.db.delete("drafts", draft._id);
     }
     return drafts.length > 0;

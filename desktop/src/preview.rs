@@ -480,7 +480,7 @@ fn group(s: &App, draft: &Json) -> El {
         cards = cards.child(card(target, &post, visibility));
     }
     if targets.is_empty() {
-        let shown = if core_body.is_empty() { "Empty draft" } else { core_body };
+        let shown = if !core_body.is_empty() { core_body } else if !explicit_title.is_empty() { explicit_title } else { "Empty draft" };
         cards = cards.child(
             col()
                 .w(CARD)

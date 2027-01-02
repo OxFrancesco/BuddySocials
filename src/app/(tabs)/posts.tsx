@@ -5,6 +5,7 @@ import { FlatList, View } from "react-native";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { isOut } from "@shared/drafts";
+import { PIECE_LOSS } from "@shared/library";
 import type { Platform } from "@shared/platforms";
 import { useGround, useNow, useWide } from "@/lib/hooks";
 import { syncErrorText } from "@/lib/sync";
@@ -42,8 +43,8 @@ export default function Posts() {
   const accounts = useQuery(api.accounts.list, {});
 
   const openDraft = (id: string) => router.push({ pathname: "/draft/[id]", params: { id } });
-  const deleteDraft = (draftId: Id<"drafts">) =>
-    ask("Delete this draft?", undefined, [
+  const deleteDraft = (draftId: Id<"drafts">, piece: boolean) =>
+    ask("Delete this draft?", piece ? PIECE_LOSS : undefined, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: () => void remove({ draftId }).catch((cause) => ask(syncErrorText(cause, "That didn't go through. Try again."))) },
     ]);
@@ -108,7 +109,7 @@ export default function Posts() {
         contentContainerStyle={noDrafts ? { ...list, paddingBottom: 0 } : list}
         renderItem={({ item, index }) => (
           <View style={wide && index === (drafts?.length ?? 0) - 1 && index % 2 === 0 ? { width: "50%", paddingRight: 10 } : { flex: 1, minWidth: 0 }}>
-            <DraftRow draft={item} onEdit={() => openDraft(item._id)} onDelete={() => deleteDraft(item._id)} />
+            <DraftRow draft={item} onEdit={() => openDraft(item._id)} onDelete={() => deleteDraft(item._id, item.piece !== null && item.piece !== undefined)} />
           </View>
         )}
         ListHeaderComponent={noDrafts ? <CleanupBar onlyWithFiles /> : undefined}

@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { AGENT_KINDS, FORMATS, isTrendPlatform, openRequests, WRITING_GUIDE } from "../shared/agent";
 import { CLEANUP_DAYS, YOUTUBE_VISIBILITIES, type YoutubeVisibility } from "../shared/drafts";
 import { GOAL_METRICS, monthOf, weekOf } from "../shared/goals";
+import { FILE_PATH, FILE_ROLES, PIECE_KINDS, STAGES, type CatalogPiece } from "../shared/library";
 import { isPlatform, PLATFORMS, type Platform } from "../shared/platforms";
 import { isWidgetType, MAX_WIDGETS, newWidget, WIDGETS, type WidgetConfig, type WidgetInstance } from "../shared/widgets";
 import { internal } from "./_generated/api";
@@ -258,6 +259,62 @@ async function cover(ctx: ActionCtx, owner: string, value: unknown): Promise<{ c
 function draftId(value: unknown): Id<"drafts"> {
   if (typeof value !== "string" || !value) throw new Error("draft_id is required.");
   return value as Id<"drafts">;
+}
+
+/** A piece's fields as the tools name them, and as the library does. */
+const PIECE_TEXTS = { title: "title", topic: "topic", stage: "stage", notes: "notes", hook: "prompt", post_x: "postX", post_linkedin: "postLinkedin" } as const;
+
+function pieceFields(value: unknown, name: string): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(object(value, name)).map(([key, text]) => {
+      if (!Object.hasOwn(PIECE_TEXTS, key) || typeof text !== "string") throw new Error(`${name} takes ${Object.keys(PIECE_TEXTS).join(", ")}, each as text.`);
+      return [PIECE_TEXTS[key as keyof typeof PIECE_TEXTS], text];
+    }),
+  );
+}
+
+const pieceView = ({ prompt, postX, postLinkedin, ...piece }: CatalogPiece) => ({ ...piece, hook: prompt, post_x: postX, post_linkedin: postLinkedin });
+
+/** A new piece from what an agent sent, with the receipt of each file by name. */
+function newPiece(args: Record<string, unknown>) {
+  const optional = (name: string) => (args[name] === undefined ? "" : field(args, name));
+  const files = list(args["files"] ?? [], "files", (value) => {
+    const file = object(value, "Each file");
+    return { name: field(file, "name"), role: oneOf(file["role"], "role", FILE_ROLES), receipt: field(file, "media_id"), text: file["text"] === undefined ? "" : field(file, "text"), mimeType: file["mime_type"] === undefined ? null : field(file, "mime_type") };
+  });
+  const single = (role: "poster" | "wide" | "tall" | "captions") => {
+    const found = files.filter((file) => file.role === role);
+    if (found.length > 1) throw new Error(`A piece has one ${role} file.`);
+    return found[0] ? { [role]: FILE_PATH + found[0].name } : {};
+  };
+  const notes = optional("notes");
+  for (const file of files) if (file.role === "note" && !notes.includes(FILE_PATH + file.name)) throw new Error(`The notes don't link to ${FILE_PATH}${file.name}.`);
+  return {
+    piece: {
+      slug: field(args, "slug"),
+      title: field(args, "title"),
+      kind: oneOf(args["kind"], "kind", PIECE_KINDS),
+      series: field(args, "series"),
+      topic: optional("topic"),
+      stage: args["stage"] === undefined ? ("draft" as const) : oneOf(args["stage"], "stage", STAGES),
+      prompt: optional("hook"),
+      notes,
+      postX: optional("post_x"),
+      postLinkedin: optional("post_linkedin"),
+      ...single("poster"),
+      ...single("wide"),
+      ...single("tall"),
+      ...single("captions"),
+      slides: files.filter((file) => file.role === "slide").map((file) => ({ src: FILE_PATH + file.name, headline: file.text })),
+      downloads: files.filter((file) => file.role === "download").map((file) => ({ src: FILE_PATH + file.name, label: file.text })),
+      releases: list(args["releases"] ?? [], "releases", (value) => {
+        const release = object(value, "Each release");
+        return { where: field(release, "where"), date: field(release, "date"), url: field(release, "url") };
+      }),
+    },
+    receipts: Object.fromEntries(files.map((file) => [file.name, file.receipt])),
+    mimeTypes: Object.fromEntries(files.flatMap((file) => (file.mimeType ? [[file.name, file.mimeType]] : []))),
+  };
 }
 
 async function callTool(ctx: ActionCtx, owner: string, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -590,6 +647,43 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
         upload_url: await ctx.runMutation(internal.media.uploadUrlInternal, { owner }),
         how: "POST the file's raw bytes to upload_url with its Content-Type header. The JSON answer has storageId; pass it in media_ids.",
       };
+    case "list_library": {
+      const stage = args["stage"] === undefined ? undefined : oneOf(args["stage"], "stage", STAGES);
+      const pieces = await ctx.runQuery(internal.library.list, { owner });
+      return pieces
+        .filter((piece) => stage === undefined || piece.stage === stage)
+        .map(({ slug, title, kind, series, topic, stage: now, releases }) => ({ slug, title, kind, series, topic, stage: now, releases }));
+    }
+    case "get_library_piece": {
+      const piece = (await ctx.runQuery(internal.library.list, { owner })).find((entry) => entry.slug === args["slug"]);
+      if (piece === undefined) throw new Error("There is no piece with that slug.");
+      return pieceView(piece);
+    }
+    case "edit_library_piece": {
+      const next = pieceFields(args["changes"], "changes");
+      const base = pieceFields(args["base"], "base");
+      const unread = Object.entries(PIECE_TEXTS).filter(([, inside]) => inside in next && !(inside in base));
+      if (unread.length > 0) throw new Error(`base needs ${unread.map(([name]) => name).join(", ")}, as get_library_piece returned it.`);
+      const result = await ctx.runMutation(internal.library.edit, { owner, slug: field(args, "slug"), base, next });
+      if (result.status === "missing") throw new Error("There is no piece with that slug.");
+      if (result.status === "conflict") throw new Error("Someone changed this since you read it, so nothing was saved. Read it again with get_library_piece.");
+      if (result.status !== "saved") throw new Error("This piece is scheduled or being sent, so its title and texts can't change now.");
+      return pieceView(result.piece);
+    }
+    case "add_library_piece": {
+      const made = newPiece(args);
+      const { added } = await ctx.runMutation(internal.library.add, { owner, ...made });
+      if (!added) throw new Error("A piece with that slug already exists, so nothing was added.");
+      return { slug: made.piece.slug };
+    }
+    case "add_library_file":
+      await ctx.runMutation(internal.library.addNoteFile, { owner, slug: field(args, "slug"), name: field(args, "name"), receipt: field(args, "media_id") });
+      return { link: FILE_PATH + field(args, "name") };
+    case "get_library_file": {
+      const file = await ctx.runQuery(internal.library.file, { owner, name: field(args, "name") });
+      if (file === null) throw new Error("There is no file with that name.");
+      return file;
+    }
     case "get_media_cleanup":
       return await ctx.runQuery(internal.media.cleanupInternal, { owner });
     case "set_media_cleanup": {

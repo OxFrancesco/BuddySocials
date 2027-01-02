@@ -1,6 +1,7 @@
 import { AGENT_KINDS, FORMATS, TREND_HOSTS } from "../../shared/agent";
 import { CLEANUP_DAYS } from "../../shared/drafts";
 import { GOAL_METRICS } from "../../shared/goals";
+import { FILE_ROLES, PIECE_KINDS, STAGES } from "../../shared/library";
 import { DASHBOARD_METRICS } from "../../shared/metrics";
 import { PLATFORMS } from "../../shared/platforms";
 import { MIX_CHARTS, RANGES, WIDGET_SIZES, WIDGET_TYPES } from "../../shared/widgets";
@@ -68,6 +69,16 @@ const scheduledForProp = {
   description: "Optional future ISO-8601 timestamp (e.g. '2026-11-23T15:00:00Z') or Unix ms to auto-publish this draft. Null cancels a schedule.",
 };
 
+const pieceTexts = {
+  title: { type: "string" },
+  topic: { type: "string" },
+  stage: { type: "string", enum: STAGES },
+  notes: { type: "string" },
+  hook: { type: "string" },
+  post_x: { type: "string" },
+  post_linkedin: { type: "string" },
+};
+
 export const TOOLS: readonly Tool[] = [
   {
     name: "list_accounts",
@@ -111,7 +122,7 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "delete_draft",
     annotations: FINAL,
-    description: "Deletes a draft (and cancels any pending schedule). Posts already published stay on their platforms.",
+    description: "Deletes a draft (and cancels any pending schedule). Posts already published stay on their platforms. A draft with a piece belongs to the content library, and its notes and files go too.",
     inputSchema: { type: "object", properties: { draft_id: { type: "string" } }, required: ["draft_id"], additionalProperties: false },
   },
   {
@@ -529,6 +540,98 @@ export const TOOLS: readonly Tool[] = [
     description:
       "For a file on your own machine: returns a one-hour upload_url. POST the file's raw bytes to it with the file's Content-Type header (image/jpeg, image/png, video/mp4). The JSON answer has storageId; pass that as a media_id in media_ids. A file can be up to 100 MB this way; for a larger video use add_media_from_url.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "list_library",
+    annotations: READ,
+    description: "The content library: pieces of content planned before they are posts, with their kind, series, topic, stage and releases. get_library_piece has the texts.",
+    inputSchema: { type: "object", properties: { stage: { type: "string", enum: STAGES } }, additionalProperties: false },
+  },
+  {
+    name: "get_library_piece",
+    annotations: READ,
+    description: "One piece of the content library in full: notes, hook, the texts for X and LinkedIn, files and releases.",
+    inputSchema: { type: "object", properties: { slug: { type: "string", description: "From list_library." } }, required: ["slug"], additionalProperties: false },
+  },
+  {
+    name: "edit_library_piece",
+    annotations: WRITE,
+    description:
+      "Changes a piece's title, topic, stage, notes, hook or texts. Leave out what stays. Pass in base what those fields said when you read them: if someone changed one since, nothing is saved. Only marks the stage, and posts nothing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string" },
+        changes: { type: "object", properties: pieceTexts, additionalProperties: false },
+        base: { type: "object", properties: pieceTexts, additionalProperties: false, description: "The same fields as in changes, as get_library_piece returned them." },
+      },
+      required: ["slug", "changes", "base"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_library_piece",
+    annotations: WRITE,
+    description:
+      "Adds a piece to the content library, as a draft for no account. Upload its files first with create_media_upload, and refer to one in notes as /content/media/<name>. A slug that exists is left alone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string", description: "A short name of a-z, 0-9 and dashes." },
+        title: { type: "string" },
+        kind: { type: "string", enum: PIECE_KINDS },
+        series: { type: "string", description: "The series it belongs to." },
+        topic: { type: "string" },
+        stage: { type: "string", enum: STAGES, description: "Default draft." },
+        hook: { type: "string" },
+        notes: { type: "string", description: "Markdown." },
+        post_x: { type: "string" },
+        post_linkedin: { type: "string" },
+        files: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "Lower case, with its extension, such as launch-poster.jpg." },
+              role: { type: "string", enum: FILE_ROLES, description: "wide and tall are the two cuts of a video. note is a file the notes link to." },
+              media_id: { type: "string", description: "The storageId the upload answered." },
+              mime_type: { type: "string", description: "Needed for files that aren't pictures or videos, such as text/vtt or application/pdf." },
+              text: { type: "string", description: "A slide's headline or a download's label." },
+            },
+            required: ["name", "role", "media_id"],
+            additionalProperties: false,
+          },
+        },
+        releases: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { where: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, url: { type: "string" } },
+            required: ["where", "date", "url"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["slug", "title", "kind", "series"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_library_file",
+    annotations: WRITE,
+    description: "Keeps an uploaded picture or video with a piece, so its notes can show it as /content/media/<name>.",
+    inputSchema: {
+      type: "object",
+      properties: { slug: { type: "string" }, name: { type: "string" }, media_id: { type: "string", description: "The storageId the upload answered." } },
+      required: ["slug", "name", "media_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_library_file",
+    annotations: READ,
+    description: "A link to one of the library's files, by its name.",
+    inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
   },
   {
     name: "get_media_cleanup",
