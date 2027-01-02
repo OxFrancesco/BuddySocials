@@ -1,9 +1,8 @@
 import { useUser } from "@clerk/expo";
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
@@ -11,6 +10,7 @@ import { AI_LOGO, CHATGPT_LINK, claudeCodeCommand, claudeLink, mcpUrl } from "@s
 import { convexUrl } from "@/lib/config";
 import { Bar } from "@/ui/bar";
 import { Button } from "@/ui/button";
+import { CopyButton } from "@/ui/copy-button";
 import { ask } from "@/ui/dialog";
 import { ArchEyes } from "@/ui/eyes";
 import { arch } from "@/ui/picture";
@@ -43,32 +43,6 @@ function Neighbour({ app, height }: { app: App; height: number }) {
   return (
     <View style={{ ...arch(72), height, backgroundColor: c.accent, alignItems: "center", paddingTop: 24 }}>
       <Logo app={app} size={30} />
-    </View>
-  );
-}
-
-/** Copies, and says so for a moment in the button itself. */
-function CopyButton({ label, text, testID }: { label: string; text: string; testID: string }) {
-  const [copied, setCopied] = useState(false);
-  // Keeps its size under the shorter word, so nothing around it moves.
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return (
-    <View onLayout={(event) => (copied ? undefined : setSize(event.nativeEvent.layout))} style={{ maxWidth: "100%", ...(copied ? { minWidth: size.width, minHeight: size.height } : {}) }}>
-      <Button
-        testID={testID}
-        icon="copy"
-        label={copied ? "Copied" : label}
-        onPress={() => {
-          void Clipboard.setStringAsync(text).then(() => {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            setCopied(true);
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => setCopied(false), 1800);
-          });
-        }}
-      />
     </View>
   );
 }

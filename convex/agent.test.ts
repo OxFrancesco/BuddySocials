@@ -1,226 +1,318 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test";
 import { convexTest } from "convex-test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { api, internal } from "./_generated/api";
+import { TOOLS } from "./lib/mcpTools";
 import schema from "./schema";
 import { receipt } from "../shared/files";
-import { isGooglePage, productUrl, settleOverview } from "../shared/agent";
+import { isPostLink, productUrl } from "../shared/agent";
 
-const modules = {
-  "./_generated/api.js": () => import("./_generated/api"),
-  "./agent.ts": () => import("./agent"),
-  "./agentWork.ts": () => import("./agentWork"),
-  "./drafts.ts": () => import("./drafts"),
-  "./media.ts": () => import("./media"),
-  "./compliance.ts": () => import("./compliance"),
-};
+/** Agents do the work in Ideas, so these tests act as one, through the same tools the MCP server and the CLI use. */
+
+const modules = Object.fromEntries(
+  ["accounts", "agent", "comments", "compliance", "connect", "connectStore", "dashboard", "drafts", "goals", "layouts", "mcp", "media", "profiles", "slides"].map((name) => [`./${name}.ts`, () => import(`./${name}`)]),
+);
+modules["./_generated/api.js"] = () => import("./_generated/api");
 
 // Its types need Vite, which this project doesn't have, so the name is kept from the type checker.
 const RATE_LIMITER_TEST: string = "@convex-dev/rate-limiter/test";
 const { register: registerRateLimiter } = (await import(RATE_LIMITER_TEST)) as { register: (t: unknown) => void };
 
-// Each request schedules its work, which the tests run by hand. With fake timers the scheduled copy never starts.
+// With fake timers, work a mutation schedules for later never starts by itself.
 beforeAll(() => void jest.useFakeTimers());
 afterAll(() => void jest.useRealTimers());
 
-const realFetch = globalThis.fetch;
 const SECRET = "test-secret";
-let modelCalls = 0;
-/** Every request that reached an AI model. */
-let asked: any[] = [];
-let webCalls = 0;
-/** Runs while the writer is working, to change things under it. */
-let meanwhile: (() => Promise<unknown>) | null = null;
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const realFetch = globalThis.fetch;
+/** Every address the server asked for. */
+let asked: string[] = [];
 
-const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-const ANSWERS: Record<string, unknown> = {
-  product: { name: "Tidepool", summary: "Tracks habits over a month.", audience: "Busy people", problem: "Streaks reset", facts: ["Shows the whole month"], searches: ["habit tracker"] },
-  // 99 isn't on the list, so the writer made it up.
-  trends: { trends: [{ title: "Missed days", why: "Everyone has them.", angle: "Show the month.", format: "relatable", posts: [0, 99] }] },
-  posts: { title: "Missed a day", x: "One missed day isn't failure. #habits", linkedin: "One missed day isn't failure.", facebook: "Which habit is hardest to restart?" },
-  image_set: {
-    title: "Missed a day", person: "A woman of 30 with short hair.", instagram: "You missed yesterday.", facebook: "You missed yesterday.", linkedin: "You missed yesterday.",
-    slides: [{ text: "You missed yesterday", scene: "A kitchen.", showsProduct: false }, { text: "One off day", scene: "A desk.", showsProduct: true }],
-  },
-};
-
-/** Stands in for the paid services and the file Worker. */
-async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input instanceof Request ? input.url : input);
-  const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-  if (url.includes("cdn.jsdelivr.net")) return realFetch(input, init);
-  if (url.includes("context.dev")) {
-    webCalls++;
-    if (body.parseParams?.parser === "tiktok-feed") {
-      const video = { url: "https://www.tiktok.com/@a/video/1", caption: "I missed a day", posted_at: new Date().toISOString(), view_count: 9000, like_count: 10, author: { username: "a" }, is_ad: false };
-      return Response.json({ parsed: { data: { videos: [video, { ...video, url: "https://www.tiktok.com/@old/video/2", posted_at: "2024-01-01T00:00:00Z", view_count: 9e6 }] } } });
-    }
-    if (body.parseParams) return new Response("down", { status: 404 });
-    return Response.json({ markdown: { data: "Tidepool shows your habits over the whole month. ".repeat(5) }, images: { data: [{ url: "https://tidepool.app/screen.png" }] }, metadata: { title: "Tidepool" } });
-  }
-  if (url.includes("/chat/completions")) {
-    modelCalls++;
-    expect(JSON.stringify(body.response_format)).not.toContain('"additionalProperties":true');
-    asked.push(body);
-    await meanwhile?.();
-    return Response.json({ choices: [{ message: { content: JSON.stringify(ANSWERS[body.response_format.json_schema.name]) } }], usage: { cost: 0.01 } });
-  }
-  if (url.includes("openrouter.ai/api/v1/images")) asked.push(body);
-  if (url.includes("openrouter.ai/api/v1/images")) return Response.json({ data: [{ b64_json: PIXEL, media_type: "image/png" }], usage: { cost: 0.04 } });
+  asked.push(url);
+  if (url.includes("cdn.jsdelivr.net")) return realFetch(url);
   if (url.startsWith("https://files.test/upload/")) {
     const bytes = new Uint8Array(init?.body as ArrayBuffer);
-    expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
-    return Response.json({ storageId: await receipt(SECRET, { key: new URL(url).pathname.split("/").pop()!, byteSize: bytes.byteLength, mimeType: "image/jpeg", sha256: null }) });
+    const mimeType = new Headers(init?.headers).get("content-type")!;
+    if (mimeType === "image/jpeg") expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
+    return Response.json({ storageId: await receipt(SECRET, { key: new URL(url).pathname.split("/").pop()!, byteSize: bytes.byteLength, mimeType, sha256: null }) });
   }
+  if (url.startsWith("https://files.test/")) return new Response(PIXEL);
   throw new Error(`Unexpected request to ${url}`);
 }
 
 beforeEach(() => {
   asked = [];
-  modelCalls = 0;
-  webCalls = 0;
-  meanwhile = null;
   globalThis.fetch = fakeFetch as typeof fetch;
-  Object.assign(process.env, { OPENROUTER_API_KEY: "k", CONTEXT_DEV_API_KEY: "k", MEDIA_URL: "https://files.test", MEDIA_SECRET: SECRET });
+  Object.assign(process.env, { MEDIA_URL: "https://files.test", MEDIA_SECRET: SECRET, CONVEX_SITE_URL: "https://site.test", X_CLIENT_ID: "x", X_CLIENT_SECRET: "x" });
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
-  for (const name of ["OPENROUTER_API_KEY", "CONTEXT_DEV_API_KEY", "MEDIA_URL", "MEDIA_SECRET", "AGENT_DAILY_USD"]) delete process.env[name];
+  for (const name of ["MEDIA_URL", "MEDIA_SECRET", "CONVEX_SITE_URL", "X_CLIENT_ID", "X_CLIENT_SECRET"]) delete process.env[name];
 });
+
+const TIDEPOOL = { name: "Tidepool", summary: "Shows your month instead of a streak.", audience: "Busy people", problem: "One missed day resets everything", facts: ["Shows the whole month"] };
+const TREND = {
+  title: "Missed days",
+  why: "Everyone has them.",
+  angle: "Show the month.",
+  format: "relatable",
+  posts: [{ platform: "tiktok", url: "https://www.tiktok.com/@a/video/1", author: "a", text: "I missed one day", views: 1_100_000, posted_at: "2026-12-20T10:00:00Z" }],
+};
 
 async function setUp() {
   const t = convexTest(schema, modules);
   registerRateLimiter(t);
-  const me = t.withIdentity({ tokenIdentifier: "me", subject: "me", issuer: "test" });
-  const productId = await me.mutation(api.agent.addProduct, { url: "tidepool.app" });
-  await t.action(internal.agentWork.read, { productId });
-  await t.action(internal.agentWork.findTrends, { productId });
+  const as = (owner: string) => {
+    const user = t.withIdentity({ tokenIdentifier: owner, subject: owner, issuer: "test", email: `${owner}@test.dev`, emailVerified: true });
+    /** Runs a tool and returns its answer, or throws with the reason it gave. */
+    const tool = async (name: string, args: Record<string, unknown> = {}): Promise<any> => {
+      const result = await user.action(api.mcp.call, { name, args });
+      if ("error" in result) throw new Error(result.error);
+      return JSON.parse(result.value);
+    };
+    return { user, tool };
+  };
+  const { user: me, tool } = as("me");
+  await me.mutation(api.profiles.ensure, {});
   const account = { owner: "me", source: "direct" as const, handle: "me", displayName: "Me", status: "connected" as const };
-  await t.run(async (ctx) => {
-    await ctx.db.insert("accounts", { ...account, platform: "linkedin", platformAccountId: "1" });
-    await ctx.db.insert("accounts", { ...account, platform: "tiktok", platformAccountId: "2" });
-  });
-  return { t, me, productId };
+  const [linkedin, tiktok] = await t.run(async (ctx) => [
+    await ctx.db.insert("accounts", { ...account, platform: "linkedin", platformAccountId: "1" }),
+    await ctx.db.insert("accounts", { ...account, platform: "tiktok", platformAccountId: "2" }),
+  ]);
+  const upload = async (bytes: Uint8Array = PIXEL, type = "image/png") => {
+    const { upload_url } = await tool("create_media_upload");
+    return ((await (await fetch(upload_url, { method: "POST", headers: { "content-type": type }, body: bytes as BodyInit })).json()) as { storageId: string }).storageId;
+  };
+  return { t, me, tool, as, upload, linkedin: linkedin!, tiktok: tiktok! };
 }
 
-test("a link becomes trends backed by real posts, then an image set that waits as a draft", async () => {
-  const { t, me, productId } = await setUp();
-  let view = (await me.query(api.agent.overview, {}))!;
-  expect(view.products[0]).toMatchObject({ name: "Tidepool", url: "https://tidepool.app/", status: "ready", searchingSince: null, trendsError: null });
-  // One source was down, the 2024 post is too old, and the invented number is dropped.
-  expect(view.products[0]!.trends[0]!.posts.map((post) => post.url)).toEqual(["https://www.tiktok.com/@a/video/1"]);
+test("what someone asks for in the app reaches their agent, and its post waits as a draft", async () => {
+  const { t, me, tool, upload, linkedin } = await setUp();
+  const productId = await me.mutation(api.agent.addProduct, { url: "tidepool.app" });
+  expect((await tool("get_ideas")).requests).toEqual([{ do: "save_product", product_id: productId, url: "https://tidepool.app/" }]);
 
-  const agentPostId = await me.mutation(api.agent.make, { productId, kind: "images", trendId: view.products[0]!.trends[0]!._id });
-  await t.action(internal.agentWork.make, { agentPostId });
-  view = (await me.query(api.agent.overview, {}))!;
-  expect(view.posts[0]).toMatchObject({ state: "ready", kind: "images", error: null });
+  await tool("save_product", { product_id: productId, ...TIDEPOOL });
+  expect((await tool("get_ideas")).requests).toEqual([{ do: "save_trends", product_id: productId, product: "Tidepool" }]);
+
+  const { trend_ids } = await tool("save_trends", { product_id: productId, trends: [TREND] });
+  expect((await tool("get_ideas")).requests).toEqual([]);
+  const view = (await me.query(api.agent.overview, {}))!;
+  expect(view.products[0]!.trends[0]).toMatchObject({ _id: trend_ids[0], posts: [{ views: 1_100_000, postedAt: Date.parse("2026-12-20T10:00:00Z") }] });
+
+  const requestId = await me.mutation(api.agent.make, { productId, trendId: trend_ids[0], kind: "images", note: "Mention the month view" });
+  // A double press asks for the same post.
+  expect(await me.mutation(api.agent.make, { productId, trendId: trend_ids[0], kind: "images", note: "Mention the month view" })).toBe(requestId);
+  expect((await tool("get_ideas")).requests).toMatchObject([{ do: "save_idea_post", request_id: requestId, kind: "images", format: "relatable", note: "Mention the month view" }]);
+
+  const slide = await tool("make_slide", { media_id: await upload(), text: "One missed day isn't failure" });
+  const second = await tool("make_slide", { media_id: await upload(), text: "Look at the month" });
+  const saved = await tool("save_idea_post", { request_id: requestId, title: "Missed days", text: "Words", platform_text: { linkedin: "Longer words" }, media_ids: [slide.media_id, second.media_id] });
   const [draft] = await me.query(api.drafts.list, {});
-  expect(draft).toMatchObject({ _id: view.posts[0]!.draftId!, status: "draft", scheduledFor: null });
+  expect(draft).toMatchObject({ _id: saved.draft_id, status: "draft", scheduledFor: null, title: "Missed days", platformText: { linkedin: "Longer words" } });
   expect(draft!.media.map((item) => item.mimeType)).toEqual(["image/jpeg", "image/jpeg"]);
   // Images go to LinkedIn and never to TikTok, which only takes video.
-  expect(draft!.targets.map((target) => [target.platform, target.issues])).toEqual([["linkedin", []]]);
+  expect(draft!.targets.map((target) => [target.accountId, target.issues])).toEqual([[linkedin, []]]);
   expect(await t.run((ctx) => ctx.db.query("draftDeliveries").take(1))).toEqual([]);
+  expect((await me.query(api.agent.overview, {}))!.posts).toMatchObject([{ _id: requestId, state: "ready", draftId: saved.draft_id }]);
+  await expect(tool("save_idea_post", { request_id: requestId, text: "Again" })).rejects.toThrow("This request already has a draft.");
 
   await me.mutation(api.drafts.remove, { draftId: draft!._id });
   expect((await me.query(api.agent.overview, {}))!.posts).toEqual([]);
+  // Nothing was sent to an AI model or a search service.
+  expect([...new Set(asked.map((url) => new URL(url).host))].sort()).toEqual(["cdn.jsdelivr.net", "files.test"]);
 });
 
-test("written posts lose hashtags, and spending stops at the daily limit", async () => {
-  const { t, me, productId } = await setUp();
-  const first = await me.mutation(api.agent.make, { productId, kind: "text", format: "question" });
-  await t.action(internal.agentWork.make, { agentPostId: first });
-  const [draft] = await me.query(api.drafts.list, {});
-  expect(draft!.platformText.x).toBe("One missed day isn't failure.");
-  // Three cents of writing, one page and two lookups: the estimates were replaced with the real cost.
-  expect((await t.run((ctx) => ctx.db.query("agentSpend").take(5))).map((row) => row.usd.toFixed(3))).toEqual(["0.039"]);
+test("an agent can start from its own conversation, and says why when it can't help", async () => {
+  const { me, tool, upload } = await setUp();
+  const { product_id } = await tool("save_product", { url: "tidepool.app", ...TIDEPOOL });
+  // Nobody is waiting in the app, so nothing is asked for.
+  expect((await tool("get_ideas")).requests).toEqual([]);
+  const saved = await tool("save_idea_post", { product_id, kind: "text", format: "question", text: "Did you miss a day?" });
+  expect(saved.targets).toEqual([{ platform: "linkedin", handle: "me", issues: [] }]);
+  await expect(tool("save_idea_post", { product_id, kind: "images", text: "No pictures" })).rejects.toThrow("An image set needs 1 to 4 images");
+  await expect(tool("save_idea_post", { product_id, kind: "video", text: "A picture", media_ids: [await upload()] })).rejects.toThrow("A video post needs one video");
 
-  process.env.AGENT_DAILY_USD = "0.05";
-  const calls = modelCalls;
-  const second = await me.mutation(api.agent.make, { productId, kind: "text" });
-  await t.action(internal.agentWork.make, { agentPostId: second });
-  const view = (await me.query(api.agent.overview, {}))!;
-  expect(view.posts.find((post) => post._id === second)).toMatchObject({ state: "failed", error: "You've reached today's limit. Try again tomorrow." });
-  expect(modelCalls).toBe(calls);
+  const requestId = await me.mutation(api.agent.make, { productId: product_id, kind: "text" });
+  await tool("decline_request", { request_id: requestId, reason: "I need to know the price first." });
+  expect((await me.query(api.agent.overview, {}))!.posts.find((post) => post._id === requestId)).toMatchObject({ state: "failed", error: "I need to know the price first." });
+  await me.mutation(api.agent.dismiss, { agentPostId: requestId });
 
-  // Looking for trends costs money too, so it stops before the first lookup.
-  const lookups = webCalls;
-  await t.action(internal.agentWork.findTrends, { productId });
-  expect(webCalls).toBe(lookups);
+  const other = await me.mutation(api.agent.addProduct, { url: "gone.example.com" });
+  await tool("decline_request", { product_id: other, reason: "The page doesn't open." });
+  expect((await me.query(api.agent.overview, {}))!.products.find((product) => product._id === other)).toMatchObject({ status: "failed", error: "The page doesn't open." });
+  await me.mutation(api.agent.addProduct, { url: "gone.example.com" });
+  expect((await tool("get_ideas")).requests).toMatchObject([{ do: "save_product", product_id: other }]);
 });
 
-test("AI models get a person's own posts from four networks, without stats, and may not train on them", async () => {
-  const { t, me, productId } = await setUp();
-  await t.run(async (ctx) => {
-    const accounts = await ctx.db.query("accounts").take(5);
-    for (const [index, platform] of (["linkedin", "x", "youtube", "tiktok"] as const).entries()) {
-      await ctx.db.insert("posts", {
-        owner: "me", accountId: accounts[0]!._id, platform, platformPostId: `p${index}`, kind: "text", text: `My own ${platform} words`,
-        publishedAt: Date.now() - index, counters: { views: 98765 + index }, native: {}, lastSyncedAt: Date.now(),
-      });
-    }
-  });
-  for (const kind of ["text", "images"] as const) {
-    asked = [];
-    const agentPostId = await me.mutation(api.agent.make, { productId, kind });
-    await t.action(internal.agentWork.make, { agentPostId });
-    const sent = JSON.stringify(asked);
-    expect(["linkedin", "x", "youtube", "tiktok"].filter((platform) => sent.includes(`My own ${platform} words`))).toEqual(["linkedin", "x"]);
-    expect(sent).not.toContain("9876");
-    expect(asked.map((body) => body.provider.data_collection)).toEqual(kind === "text" ? ["deny"] : ["deny", "deny", "deny"]);
-  }
-});
-
-test("nobody can use someone else's product, and only public pages are read", async () => {
-  const { t, productId } = await setUp();
-  const other = t.withIdentity({ tokenIdentifier: "other", subject: "other", issuer: "test" });
-  expect(other.mutation(api.agent.make, { productId, kind: "text" })).rejects.toThrow("Product not found.");
-  expect(other.mutation(api.agent.removeProduct, { productId })).rejects.toThrow("Product not found.");
-  expect((await other.query(api.agent.overview, {}))!.products).toEqual([]);
+test("trends need links to real posts on the network they name", async () => {
+  const { tool } = await setUp();
+  const { product_id } = await tool("save_product", { url: "tidepool.app", ...TIDEPOOL });
+  const save = (post: Record<string, unknown>) => tool("save_trends", { product_id, trends: [{ ...TREND, posts: [{ ...TREND.posts[0], ...post }] }] });
+  await expect(save({ url: "https://tiktok.com.evil.example/@a/video/1" })).rejects.toThrow("is not a link to a public tiktok post");
+  await expect(save({ platform: "youtube", url: "https://www.youtube.com/watch?v=1" })).rejects.toThrow("platform must be");
+  await expect(save({ views: -5 })).rejects.toThrow("numbers from zero up");
+  expect(isPostLink("x", "https://x.com/a/status/1")).toBe(true);
+  expect((["http://x.com/a", "https://x.com/", "https://a:b@x.com/a", "https://notx.com/a"] as const).filter((url) => isPostLink("x", url))).toEqual([]);
   expect(["http://localhost:3000", "https://127.0.0.1/", "https://10.0.0.1", "file:///etc/passwd", "https://a:b@x.com", "printer.local", "hello"].map(productUrl)).toEqual(Array(7).fill(null));
   expect(productUrl(" Example.com/app#top ")).toBe("https://example.com/app");
-  const google = ["https://play.google.com/store/apps/details?id=a", "https://www.youtube.com/@a", "https://youtu.be/a", "https://sites.google.com/view/a", "https://www.google.co.uk/a"];
-  expect(google.filter((url) => !isGooglePage(url))).toEqual([]);
-  expect(["https://tidepool.app/", "https://notgoogle.com/", "https://google.tidepool.app/", "https://apps.apple.com/app/id1"].filter(isGooglePage)).toEqual([]);
-  expect(t.withIdentity({ tokenIdentifier: "me", subject: "me", issuer: "test" }).mutation(api.agent.addProduct, { url: google[0]! })).rejects.toThrow("Ideas can't read Google Play");
 });
 
-test("deleting the account while a post is being made leaves nothing behind", async () => {
-  const { t, me, productId } = await setUp();
-  const agentPostId = await me.mutation(api.agent.make, { productId, kind: "images" });
-  meanwhile = async () => {
-    for (let step = 0; step < 9; step++) for (let pass = 0; pass < 3; pass++) await t.mutation(internal.compliance.purgeOwner, { owner: "me", step });
+test("every feature of the apps has a tool", () => {
+  /** What an agent uses for each function the apps call. A string that isn't a tool says why there is none. */
+  const covered: Record<string, string> = {
+    "accounts.list": "list_accounts",
+    "accounts.syncNow": "sync_accounts",
+    "accounts.syncOnOpen": "(the app's own refresh)",
+    "agent.overview": "get_ideas",
+    "agent.available": "(older apps)",
+    "agent.addProduct": "save_product",
+    "agent.removeProduct": "remove_product",
+    "agent.findTrends": "save_trends",
+    "agent.make": "save_idea_post",
+    "agent.dismiss": "remove_request",
+    "comments.list": "list_comments",
+    "comments.openSummary": "list_comments",
+    "comments.forPost": "get_post",
+    "comments.reply": "reply_to_comment",
+    "comments.setDone": "set_comment_done",
+    "compliance.deleteMyAccount": "delete_all_my_data",
+    "connect.begin": "connect_account",
+    "connectStore.availability": "list_connections",
+    "connectStore.pagesAvailable": "list_connections",
+    "connectStore.dmaAvailable": "list_connections",
+    "connectStore.tiktokBusinessAvailable": "list_connections",
+    "connectStore.disconnect": "disconnect_account",
+    "dashboard.overview": "get_overview",
+    "dashboard.topPosts": "top_posts",
+    "dashboard.latestPost": "list_posts",
+    "dashboard.posts": "list_posts",
+    "dashboard.post": "get_post",
+    "drafts.list": "list_drafts",
+    "drafts.save": "save_draft",
+    "drafts.remove": "delete_draft",
+    "drafts.publish": "publish_draft",
+    "drafts.schedule": "schedule_draft",
+    "drafts.cancelSchedule": "schedule_draft",
+    "drafts.generateUploadUrl": "create_media_upload",
+    "goals.list": "list_goals",
+    "goals.create": "save_goal",
+    "goals.update": "save_goal",
+    "goals.remove": "delete_goal",
+    "goals.markCelebrated": "(remembers an animation was shown)",
+    "homeWidgets.issueToken": "(a phone's own widget key)",
+    "layouts.get": "get_home_layout",
+    "layouts.save": "save_home_layout",
+    "mcp.call": "(runs the tools)",
+    "mcp.tools": "(lists the tools)",
+    "media.attach": "save_draft",
+    "media.cleanup": "get_media_cleanup",
+    "media.setCleanup": "set_media_cleanup",
+    "media.cleanupNow": "clean_up_media",
+    "profiles.ensure": "(the app's sign-in)",
+    "publish.updateYouTubePost": "update_youtube_video",
   };
-  await t.action(internal.agentWork.make, { agentPostId });
-  const left = await t.run(async (ctx) => ({
-    drafts: await ctx.db.query("drafts").take(5),
-    uploads: await ctx.db.query("uploads").take(5),
-    products: await ctx.db.query("products").take(5),
-    posts: await ctx.db.query("agentPosts").take(5),
-    spend: await ctx.db.query("agentSpend").take(5),
-  }));
-  expect(left).toEqual({ drafts: [], uploads: [], products: [], posts: [], spend: [] });
+  const functions = readdirSync(import.meta.dir)
+    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+    .flatMap((file) => [...readFileSync(join(import.meta.dir, file), "utf8").matchAll(/^export const (\w+) = (?:query|mutation|action)\(/gm)].map((match) => `${file.slice(0, -3)}.${match[1]}`));
+  // A new function in the apps has to be added here, with the tool that does the same.
+  expect(functions.sort()).toEqual(Object.keys(covered).sort());
+  const names = new Set(TOOLS.map((tool) => tool.name));
+  expect(Object.values(covered).filter((tool) => !tool.startsWith("(") && !names.has(tool))).toEqual([]);
 });
 
-test("a post that finishes in the middle of an account deletion goes with it", async () => {
-  // The draft is saved after each step of the deletion in turn, so no gap between two steps is left untried.
-  for (let gap = 0; gap < 9; gap++) {
-    const { t, me, productId } = await setUp();
-    const agentPostId = await me.mutation(api.agent.make, { productId, kind: "text" });
-    // A double press asks for the same post.
-    expect(await me.mutation(api.agent.make, { productId, kind: "text" })).toBe(agentPostId);
-    for (let step = 0; step < 9; step++) {
-      for (let pass = 0; pass < 3; pass++) await t.mutation(internal.compliance.purgeOwner, { owner: "me", step });
-      if (step === gap) await t.mutation(internal.agent.finishPost, { agentPostId, title: "Late", text: "Late", platformText: {}, mediaIds: [] });
-    }
-    expect(await t.run((ctx) => ctx.db.query("drafts").take(5))).toEqual([]);
+test("goals, comments, home screen, clean-up and connections work through the tools", async () => {
+  const { t, tool, me, linkedin, upload } = await setUp();
+  const { goal_id } = await tool("save_goal", { metric: "views", target: 1000 });
+  await tool("save_goal", { goal_id, target: 2000 });
+  expect((await tool("list_goals")).goals).toMatchObject([{ _id: goal_id, metric: "views", platform: "all", target: 2000, period: "week", repeat: true }]);
+  await expect(tool("save_goal", { metric: "views", target: 5, period: "range" })).rejects.toThrow("A range needs start_day and end_day.");
+  await tool("delete_goal", { goal_id });
+  expect((await tool("list_goals")).goals).toEqual([]);
+
+  const ids = await t.run(async (ctx) => {
+    const post = { owner: "me", accountId: linkedin, platform: "linkedin" as const, kind: "text" as const, native: {}, lastSyncedAt: 0 };
+    const first = await ctx.db.insert("posts", { ...post, platformPostId: "1", text: "First", publishedAt: Date.now() - 2000, counters: { views: 50 } });
+    await ctx.db.insert("posts", { ...post, platformPostId: "2", text: "Second", publishedAt: Date.now() - 1000, counters: { views: 10 } });
+    const comment = { owner: "me", accountId: linkedin, platform: "linkedin" as const, postId: first, authorName: "Ana", publishedAt: Date.now(), state: "open" as const };
+    return { first, comment: await ctx.db.insert("comments", { ...comment, platformCommentId: "c1", text: "Nice" }), later: await ctx.db.insert("comments", { ...comment, platformCommentId: "c2", text: "Price?" }) };
+  });
+  expect((await tool("top_posts")).map((post: { text: string }) => post.text)).toEqual(["First", "Second"]);
+  const [newest] = await tool("list_posts", { limit: 1 });
+  expect((await tool("list_posts", { before: newest.publishedAt })).map((post: { text: string }) => post.text)).toEqual(["First"]);
+  expect((await tool("get_post", { post_id: ids.first })).comments_list).toHaveLength(2);
+  await tool("reply_to_comment", { comment_id: ids.comment, text: "Thanks" });
+  await tool("set_comment_done", { comment_id: ids.later });
+  expect(await tool("list_comments")).toEqual([]);
+  expect((await tool("list_comments", { open_only: false })).map((comment: { state: string }) => comment.state).sort()).toEqual(["done", "replied"]);
+
+  const layout = await tool("save_home_layout", { widgets: [{ type: "goals" }, { type: "metric", size: "m", config: { metric: "likes" } }] });
+  expect(layout.widgets).toMatchObject([{ type: "goals", size: "m" }, { type: "metric", size: "m", config: { metric: "likes", range: 28, platform: "all" } }]);
+  expect(await me.query(api.layouts.get, {})).toEqual(layout.widgets);
+  await expect(tool("save_home_layout", { widgets: [{ type: "clock" }] })).rejects.toThrow("type must be one of");
+
+  await tool("save_draft", { text: "With a picture", account_ids: [linkedin], media_ids: [await upload()] });
+  const draft = (await tool("list_drafts"))[0];
+  await tool("save_draft", { draft_id: draft._id, text: "Without", account_ids: [linkedin], media_ids: [] });
+  await tool("set_media_cleanup", { after_days: null });
+  expect(await tool("get_media_cleanup")).toMatchObject({ afterDays: null, files: 1 });
+  expect(await tool("clean_up_media")).toEqual({ deleted: 1, more: false });
+
+  expect((await tool("connect_account", { platform: "x" })).sign_in_url).toStartWith("https://x.com/");
+  await expect(tool("connect_account", { platform: "tiktok" })).rejects.toThrow("can't offer that sign-in yet");
+  // The page after the sign-in asks the person to confirm whose BuddySocials this is.
+  expect(await t.run(async (ctx) => (await ctx.db.query("connectAttempts").take(2)).map((attempt) => [attempt.ownerLabel, attempt.client]))).toEqual([["me•••@test.dev", "desktop"]]);
+  await tool("disconnect_account", { account_id: linkedin });
+  expect((await tool("list_accounts")).map((account: { platform: string }) => account.platform)).toEqual(["tiktok"]);
+});
+
+test("nobody can read or change what belongs to someone else", async () => {
+  const { t, me, tool, as, linkedin } = await setUp();
+  const { product_id } = await tool("save_product", { url: "tidepool.app", ...TIDEPOOL });
+  const { goal_id } = await tool("save_goal", { metric: "views", target: 1000 });
+  const requestId = await me.mutation(api.agent.make, { productId: product_id, kind: "text" });
+  const comment = await t.run(async (ctx) => {
+    const postId = await ctx.db.insert("posts", { owner: "me", accountId: linkedin, platform: "linkedin", kind: "text", native: {}, lastSyncedAt: 0, platformPostId: "1", publishedAt: 1, counters: {} });
+    return { postId, id: await ctx.db.insert("comments", { owner: "me", accountId: linkedin, platform: "linkedin", postId, platformCommentId: "c", authorName: "Ana", text: "Hi", publishedAt: 1, state: "open" }) };
+  });
+  const before = await t.run(async (ctx) => JSON.stringify([await ctx.db.query("products").take(9), await ctx.db.query("agentPosts").take(9), await ctx.db.query("goals").take(9), await ctx.db.query("comments").take(9), await ctx.db.query("accounts").take(9)]));
+  const stranger = as("stranger").tool;
+  const refused: [string, Record<string, unknown>][] = [
+    ["save_product", { product_id, ...TIDEPOOL }],
+    ["save_trends", { product_id, trends: [TREND] }],
+    ["save_idea_post", { request_id: requestId, text: "Mine now" }],
+    ["save_idea_post", { product_id, kind: "text", text: "Mine now" }],
+    ["decline_request", { request_id: requestId, reason: "No" }],
+    ["remove_product", { product_id }],
+    ["save_goal", { goal_id, target: 1 }],
+    ["get_post", { post_id: comment.postId }],
+    ["reply_to_comment", { comment_id: comment.id, text: "Hi" }],
+    ["set_comment_done", { comment_id: comment.id }],
+    ["sync_accounts", { account_id: linkedin }],
+    ["disconnect_account", { account_id: linkedin }],
+    ["delete_all_my_data", { confirm_email: "me@test.dev" }],
+  ];
+  for (const [name, args] of refused) expect(await stranger(name, args).then(() => `${name} worked`, () => "refused")).toBe("refused");
+  await stranger("remove_request", { request_id: requestId });
+  await stranger("delete_goal", { goal_id });
+  expect(await stranger("get_ideas")).toEqual({ requests: [], products: [], posts: [] });
+  expect(await t.run(async (ctx) => JSON.stringify([await ctx.db.query("products").take(9), await ctx.db.query("agentPosts").take(9), await ctx.db.query("goals").take(9), await ctx.db.query("comments").take(9), await ctx.db.query("accounts").take(9)]))).toBe(before);
+  await expect(t.action(api.mcp.call, { name: "list_accounts", args: {} })).rejects.toThrow("Sign in to continue.");
+  // An ID of another kind gets a plain answer.
+  await expect(tool("get_draft", { draft_id: goal_id })).rejects.toThrow(/isn't valid. Use an ID exactly as another tool returned it./);
+});
+
+test("deleting an account needs its own email and leaves nothing an agent can add to", async () => {
+  const { t, me, tool } = await setUp();
+  const { product_id } = await tool("save_product", { url: "tidepool.app", ...TIDEPOOL });
+  const requestId = await me.mutation(api.agent.make, { productId: product_id, kind: "text" });
+  await expect(tool("delete_all_my_data", { confirm_email: "someone@test.dev" })).rejects.toThrow("Nothing was deleted.");
+  await tool("delete_all_my_data", { confirm_email: "Me@test.dev" });
+  for (let step = 0; step < 9; step++) {
+    for (let pass = 0; pass < 3; pass++) await t.mutation(internal.compliance.purgeOwner, { owner: "me", step });
+    if (step === 0) expect(tool("save_idea_post", { request_id: requestId, text: "Late" })).rejects.toThrow("Request not found.");
   }
-});
-
-test("a page that stopped loading shows as failed and can be tried again", async () => {
-  const { t, me, productId } = await setUp();
-  const old = Date.now() - 20 * 60_000;
-  await t.run((ctx) => ctx.db.patch("products", productId, { status: "reading", createdAt: old }));
-  const view = settleOverview((await me.query(api.agent.overview, {}))!, Date.now());
-  expect(view.products[0]).toMatchObject({ status: "failed", error: "Stopped before finishing. Try again." });
-  await me.mutation(api.agent.addProduct, { url: "tidepool.app" });
-  expect((await t.run((ctx) => ctx.db.get("products", productId)))!.createdAt).toBeGreaterThan(old);
+  expect(await t.run(async (ctx) => [await ctx.db.query("drafts").take(5), await ctx.db.query("products").take(5), await ctx.db.query("agentPosts").take(5), await ctx.db.query("accounts").take(5)])).toEqual([[], [], [], []]);
 });

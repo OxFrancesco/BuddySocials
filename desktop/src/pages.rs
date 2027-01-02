@@ -26,7 +26,7 @@ fn platform_chips(prefix: &str, current: &str, set: fn(&mut App, String)) -> El 
 }
 
 fn view_switch(s: &App) -> El {
-    let switch = row()
+    row()
         .gap(8.0)
         .child(ui::chip("posts-published", "Published", !s.show_drafts && !s.show_ideas).on_press(|s: &mut App| {
             s.show_drafts = false;
@@ -36,11 +36,7 @@ fn view_switch(s: &App) -> El {
             s.show_drafts = true;
             s.show_ideas = false;
         }))
-;
-    if !ideas::available(s) {
-        return switch;
-    }
-    switch.child(ui::chip("posts-ideas", "Ideas", s.show_ideas).on_press(|s: &mut App| s.show_ideas = true))
+        .child(ui::chip("posts-ideas", "Ideas", s.show_ideas).on_press(|s: &mut App| s.show_ideas = true))
 }
 
 pub fn draft_json(edit: &DraftEdit) -> Json {

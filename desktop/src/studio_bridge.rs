@@ -299,36 +299,6 @@ fn tools_schema() -> Json {
             }
         },
         {
-            "name": "studio_get_agent",
-            "description": "The marketing agent's products, the trends it found for each (with links and view counts of the real posts behind them), and the posts it made or is making. A post with state ready has a draftId: open it with studio_open_draft. Call again to follow work in progress.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
-        },
-        {
-            "name": "studio_add_product",
-            "description": "Gives the marketing agent a product to promote, from a public website or App Store link. It can't read Google Play, YouTube or other Google pages. It reads the page, then looks for trends, which takes a minute or two. Follow it with studio_get_agent.",
-            "inputSchema": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"], "additionalProperties": false }
-        },
-        {
-            "name": "studio_find_trends",
-            "description": "Looks again for posts doing well in a product's niche and replaces its trends.",
-            "inputSchema": { "type": "object", "properties": { "product_id": { "type": "string" } }, "required": ["product_id"], "additionalProperties": false }
-        },
-        {
-            "name": "studio_make_post",
-            "description": "Makes a post for a product and saves it as a draft. Nothing is posted: only publish or schedule it once the person approves. kind images makes a slide set for Instagram, Facebook and LinkedIn; kind text writes separate posts for X, LinkedIn and Facebook. People in the pictures are AI generated, so remind the person to label the post where the network asks for it.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "product_id": { "type": "string" },
-                    "kind": { "type": "string", "enum": ["images", "text"] },
-                    "trend_id": { "type": "string", "description": "A trend from studio_get_agent to follow." },
-                    "note": { "type": "string", "description": "Anything the person wants mentioned or avoided." }
-                },
-                "required": ["product_id", "kind"],
-                "additionalProperties": false
-            }
-        },
-        {
             "name": "studio_schedule_draft",
             "description": "Schedules the active (or named) draft to publish automatically at a future ISO-8601 timestamp (e.g. '2026-11-23T15:00:00Z'), or pass null to cancel its schedule.",
             "inputSchema": {
@@ -372,19 +342,23 @@ fn tools_schema() -> Json {
     ])
 }
 
-const AGENT_TOOLS: [&str; 4] = ["studio_get_agent", "studio_add_product", "studio_find_trends", "studio_make_post"];
+/// Server tools that Studio has its own version of. Studio's also change what is open in the window.
+const STUDIO_HAS: [&str; 6] = ["save_draft", "schedule_draft", "publish_draft", "update_youtube_video", "list_posts", "list_comments"];
 
-/// The marketing agent's tools are left out until it is set up on the server, as they are in the app.
-fn tools_for(agent: bool) -> Json {
+/// Studio's tools, then everything else the MCP server offers, so Claude in here can do all that an agent outside can.
+fn all_tools(server: Json) -> Json {
     let mut tools = tools_schema();
-    if let (false, Some(list)) = (agent, tools.as_array_mut()) {
-        list.retain(|tool| !tool["name"].as_str().is_some_and(|name| AGENT_TOOLS.contains(&name)));
+    if let (Some(list), Json::Array(more)) = (tools.as_array_mut(), server) {
+        list.extend(more.into_iter().filter(|tool| !tool["name"].as_str().is_some_and(|name| STUDIO_HAS.contains(&name))));
     }
     tools
 }
 
-async fn agent_available(client: &ConvexClient) -> bool {
-    matches!(client.clone().query("agent:available", backend::args_of("{}")).await, Ok(FunctionResult::Value(Value::Boolean(true))))
+async fn server_tools(client: &ConvexClient) -> Json {
+    match client.clone().query("mcp:tools", backend::args_of("{}")).await {
+        Ok(FunctionResult::Value(value)) => Json::from(value),
+        _ => json!([]),
+    }
 }
 
 async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot>>, out: &Out) -> Option<Json> {
@@ -406,7 +380,7 @@ async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot
             }))
         }
         "ping" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
-        "tools/list" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools_for(agent_available(client).await) } })),
+        "tools/list" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": all_tools(server_tools(client).await) } })),
         "tools/call" => {
             let name = params.get("name").and_then(Json::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -427,13 +401,19 @@ async fn answer(msg: &Json, client: &ConvexClient, snapshot: &Arc<Mutex<Snapshot
     }
 }
 
-/// Starts one of the marketing agent's jobs. The work goes on in the background, so this returns at once.
-async fn agent_request(client: &mut ConvexClient, name: &str, args: Json) -> Result<Json, String> {
-    let res = client.mutation(name, backend::args_of(&args.to_string())).await.map_err(|_| "That didn't go through. Try again.".to_string())?;
-    match backend::failure(&res) {
-        Some(error) => Err(error),
-        None => Ok(json!({ "started": true, "note": "Follow it with studio_get_agent." })),
+/// Runs one of the MCP server's own tools as the person signed in here.
+async fn server_call(client: &mut ConvexClient, name: &str, args: &Json) -> Result<Json, String> {
+    let request = json!({ "name": name, "args": args }).to_string();
+    let answer = client.action("mcp:call", backend::args_of(&request)).await.map_err(|_| "That didn't go through. Try again.".to_string())?;
+    if let Some(error) = backend::failure(&answer) {
+        return Err(error);
     }
+    let FunctionResult::Value(value) = answer else { return Err("That didn't go through. Try again.".into()) };
+    let value = Json::from(value);
+    if let Some(error) = value["error"].as_str() {
+        return Err(error.to_string());
+    }
+    serde_json::from_str(value["value"].as_str().unwrap_or("null")).map_err(|_| "The server gave an answer that can't be read.".into())
 }
 
 async fn call_tool(
@@ -664,37 +644,8 @@ async fn call_tool(
             }
             Ok(json!({ "updated": true, "video_id": video_id }))
         }
-        "studio_get_agent" => {
-            let res = client
-                .query("agent:overview", backend::args_of(&"{}"))
-                .await
-                .map_err(|_| "Could not read the agent's work.".to_string())?;
-            match res {
-                FunctionResult::Value(value) => Ok(crate::ideas::settled(Json::from(value), crate::fmt::now_ms())),
-                other => Err(backend::failure(&other).unwrap_or_else(|| "Could not read the agent's work.".into())),
-            }
-        }
-        "studio_add_product" => {
-            let url = args.get("url").and_then(Json::as_str).ok_or("url is required.")?;
-            agent_request(&mut client, "agent:addProduct", json!({ "url": url })).await
-        }
-        "studio_find_trends" => {
-            let id = args.get("product_id").and_then(Json::as_str).ok_or("product_id is required.")?;
-            agent_request(&mut client, "agent:findTrends", json!({ "productId": id })).await
-        }
-        "studio_make_post" => {
-            let id = args.get("product_id").and_then(Json::as_str).ok_or("product_id is required.")?;
-            let kind = args.get("kind").and_then(Json::as_str).ok_or("kind is required.")?;
-            let mut payload = json!({ "productId": id, "kind": kind });
-            if let Some(trend) = args.get("trend_id").and_then(Json::as_str) {
-                payload["trendId"] = json!(trend);
-            }
-            if let Some(note) = args.get("note").and_then(Json::as_str) {
-                payload["note"] = json!(note);
-            }
-            agent_request(&mut client, "agent:make", payload).await
-        }
-        _ => Err(format!("Unknown tool: {name}")),
+        _ if name.starts_with("studio_") => Err(format!("Unknown tool: {name}")),
+        _ => server_call(&mut client, name, args).await,
     }
 }
 
@@ -703,8 +654,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agent_tools_are_listed_only_when_the_server_has_the_agent() {
-        let count = |agent| tools_for(agent).as_array().map_or(0, Vec::len);
-        assert_eq!(count(true) - count(false), AGENT_TOOLS.len());
+    fn claude_gets_every_server_tool_once() {
+        let server = json!([{ "name": "get_ideas" }, { "name": "save_draft" }, { "name": "reply_to_comment" }]);
+        let tools = all_tools(server);
+        let names: Vec<&str> = tools.as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+        assert!(names.contains(&"get_ideas") && names.contains(&"reply_to_comment") && names.contains(&"studio_update_draft"));
+        assert!(!names.contains(&"save_draft"));
     }
 }

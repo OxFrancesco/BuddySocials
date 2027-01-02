@@ -8,8 +8,8 @@ import { encode } from "jpeg-js";
 import { SLIDE_SIZE } from "../../shared/agent";
 
 /**
- * Puts the words on a slide. The picture comes from an image model without any text, and the words are
- * drawn here, so they are always spelled as written. Networks want JPEG, so that is what comes out.
+ * Puts the words on a slide. An agent uploads the picture without any text, and the words are drawn here,
+ * so they are always spelled as written. Networks want JPEG, so that is what comes out.
  */
 
 const FONT_URL = "https://cdn.jsdelivr.net/npm/@expo-google-fonts/inter@0.4.2/700Bold/Inter_700Bold.ttf";
@@ -79,7 +79,7 @@ export function layout(text: string): { size: number; lines: string[] } | null {
 export async function drawSlide(text: string, picture: { base64: string; mimeType: string }): Promise<Uint8Array<ArrayBuffer>> {
   const { width, height } = SLIDE_SIZE;
   const fitted = layout(text);
-  if (fitted === null) throw new Error("A slide's text doesn't fit.");
+  if (fitted === null) throw new Error("That text doesn't fit on a slide. Use about 14 words.");
   const { size, lines } = fitted;
   const step = size * 1.16;
   const block = lines.length * step;

@@ -82,10 +82,22 @@ function maskEmail(email: string): string {
   return `${email.slice(0, Math.min(2, at))}•••${email.slice(at)}`;
 }
 
-/** The same as `begin`, for the owner's own scripts run from the Convex CLI, where nobody is signed in. */
+/** The same as `begin`, for the MCP server and the owner's own scripts, where the caller is already known. It ends on a web page. */
 export const beginInternal = internalAction({
-  args: { owner: v.string(), platform: platformValidator, another: v.optional(v.boolean()) },
-  handler: async (ctx, { owner, ...args }): Promise<string> => startFor(ctx, owner, args),
+  args: {
+    owner: v.string(),
+    platform: platformValidator,
+    another: v.optional(v.boolean()),
+    pages: v.optional(v.boolean()),
+    dma: v.optional(v.boolean()),
+    business: v.optional(v.boolean()),
+    accountId: v.optional(v.id("accounts")),
+  },
+  handler: async (ctx, { owner, ...args }): Promise<string> => {
+    await enforceRateLimit(ctx, "oauthBegin", owner);
+    const email: string | null = await ctx.runQuery(internal.profiles.emailOf, { owner });
+    return await startFor(ctx, owner, { ...args, client: "desktop", ownerLabel: email === null ? "your BuddySocials account" : maskEmail(email) });
+  },
 });
 
 async function startFor(

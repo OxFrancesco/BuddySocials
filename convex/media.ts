@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 import { dropFile, fileUrl, mediaBase, mediaSecret } from "./lib/fileStore";
@@ -141,18 +141,6 @@ export const attachInternal = internalMutation({
   handler: async (ctx, { owner, ...args }) => attachFor(ctx, owner, args),
 });
 
-/** Deletes files that were stored for a draft that never came to be. A file a draft holds is left alone. */
-export const discardInternal = internalMutation({
-  args: { owner: v.string(), storageIds: v.array(v.string()) },
-  handler: async (ctx, args) => {
-    for (const storageId of args.storageIds) {
-      const upload = await uploadFor(ctx, storageId);
-      if (upload !== null && upload.owner === args.owner && upload.draftId === undefined) await discard(ctx, storageId);
-    }
-    return null;
-  },
-});
-
 export const uploadUrlInternal = internalMutation({
   args: { owner: v.string() },
   handler: async (ctx, args) => {
@@ -169,58 +157,78 @@ async function unusedFor(ctx: QueryCtx, owner: string) {
 }
 
 /** The cleanup setting and how much unused media is waiting. `more` means the count stopped at 100. */
+async function cleanupFor(ctx: QueryCtx, owner: string) {
+  const unused = await unusedFor(ctx, owner);
+  const shown = unused.slice(0, BATCH);
+  return {
+    afterDays: await cleanupDays(ctx, owner),
+    options: CLEANUP_DAYS,
+    files: shown.length,
+    bytes: shown.reduce((sum, upload) => sum + upload.byteSize, 0),
+    more: unused.length > BATCH,
+  };
+}
+
 export const cleanup = query({
   args: {},
   handler: async (ctx) => {
     const owner = await optionalOwner(ctx);
-    if (owner === null) return null;
-    const unused = await unusedFor(ctx, owner);
-    const shown = unused.slice(0, BATCH);
-    return {
-      afterDays: await cleanupDays(ctx, owner),
-      options: CLEANUP_DAYS,
-      files: shown.length,
-      bytes: shown.reduce((sum, upload) => sum + upload.byteSize, 0),
-      more: unused.length > BATCH,
-    };
+    return owner === null ? null : await cleanupFor(ctx, owner);
   },
+});
+
+export const cleanupInternal = internalQuery({
+  args: { owner: v.string() },
+  handler: async (ctx, args) => cleanupFor(ctx, args.owner),
 });
 
 /** Chooses when unused files are deleted: after 1, 7 or 30 days, or null for only by hand. */
+async function setCleanupFor(ctx: MutationCtx, owner: string, afterDays: number | null) {
+  if (afterDays !== null && !CLEANUP_DAYS.includes(afterDays)) throw new Error("Choose 1, 7 or 30 days.");
+  const settings = await ctx.db
+    .query("settings")
+    .withIndex("by_owner", (q) => q.eq("owner", owner))
+    .unique();
+  if (settings === null) await ctx.db.insert("settings", { owner, cleanupAfterDays: afterDays });
+  else await ctx.db.patch("settings", settings._id, { cleanupAfterDays: afterDays });
+  // Files already waiting follow the new choice, counted from when each became unused.
+  const unused = await ctx.db
+    .query("uploads")
+    .withIndex("by_owner_and_unusedSince", (q) => q.eq("owner", owner).gt("unusedSince", 0))
+    .take(1000);
+  for (const upload of unused) {
+    const expiresAt = afterDays === null ? undefined : (upload.unusedSince ?? Date.now()) + afterDays * DAY_MS;
+    if (upload.expiresAt !== expiresAt) await ctx.db.patch("uploads", upload._id, { expiresAt });
+  }
+  return null;
+}
+
 export const setCleanup = mutation({
   args: { afterDays: v.union(v.null(), v.number()) },
-  handler: async (ctx, args) => {
-    const owner = await requireOwner(ctx);
-    if (args.afterDays !== null && !CLEANUP_DAYS.includes(args.afterDays)) throw new Error("Choose 1, 7 or 30 days.");
-    const settings = await ctx.db
-      .query("settings")
-      .withIndex("by_owner", (q) => q.eq("owner", owner))
-      .unique();
-    if (settings === null) await ctx.db.insert("settings", { owner, cleanupAfterDays: args.afterDays });
-    else await ctx.db.patch("settings", settings._id, { cleanupAfterDays: args.afterDays });
-    // Files already waiting follow the new choice, counted from when each became unused.
-    const unused = await ctx.db
-      .query("uploads")
-      .withIndex("by_owner_and_unusedSince", (q) => q.eq("owner", owner).gt("unusedSince", 0))
-      .take(1000);
-    for (const upload of unused) {
-      const expiresAt = args.afterDays === null ? undefined : (upload.unusedSince ?? Date.now()) + args.afterDays * DAY_MS;
-      if (upload.expiresAt !== expiresAt) await ctx.db.patch("uploads", upload._id, { expiresAt });
-    }
-    return null;
-  },
+  handler: async (ctx, args) => setCleanupFor(ctx, await requireOwner(ctx), args.afterDays),
+});
+
+export const setCleanupInternal = internalMutation({
+  args: { owner: v.string(), afterDays: v.union(v.null(), v.number()) },
+  handler: async (ctx, args) => setCleanupFor(ctx, args.owner, args.afterDays),
 });
 
 /** Deletes the owner's unused files now. Returns how many went and whether more are left. */
+async function cleanupNowFor(ctx: MutationCtx, owner: string) {
+  const unused = await unusedFor(ctx, owner);
+  const batch = unused.slice(0, BATCH);
+  for (const upload of batch) await discard(ctx, upload.storageId);
+  return { deleted: batch.length, more: unused.length > BATCH };
+}
+
 export const cleanupNow = mutation({
   args: {},
-  handler: async (ctx) => {
-    const owner = await requireOwner(ctx);
-    const unused = await unusedFor(ctx, owner);
-    const batch = unused.slice(0, BATCH);
-    for (const upload of batch) await discard(ctx, upload.storageId);
-    return { deleted: batch.length, more: unused.length > BATCH };
-  },
+  handler: async (ctx) => cleanupNowFor(ctx, await requireOwner(ctx)),
+});
+
+export const cleanupNowInternal = internalMutation({
+  args: { owner: v.string() },
+  handler: async (ctx, args) => cleanupNowFor(ctx, args.owner),
 });
 
 /** Runs hourly: deletes every unused file whose time is up and every upload nobody claimed, in batches. */

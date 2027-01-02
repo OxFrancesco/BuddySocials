@@ -40,7 +40,6 @@ export default function Posts() {
   const drafts = useMemo(() => saved?.filter((draft) => !isOut(draft)), [saved]);
   const remove = useMutation(api.drafts.remove);
   const accounts = useQuery(api.accounts.list, {});
-  const ideas = useQuery(api.agent.available, {}) === true;
 
   const openDraft = (id: string) => router.push({ pathname: "/draft/[id]", params: { id } });
   const deleteDraft = (draftId: Id<"drafts">) =>
@@ -62,7 +61,7 @@ export default function Posts() {
           options={[
             { value: "published", label: "Published" },
             { value: "drafts", label: "Drafts" },
-            ...(ideas ? [{ value: "ideas" as const, label: "Ideas" }] : []),
+            { value: "ideas" as const, label: "Ideas" },
           ]}
           value={view}
           onChange={setView}

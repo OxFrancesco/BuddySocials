@@ -76,8 +76,18 @@ try {
       "list_posts",
       "list_comments",
       "get_overview",
+      "top_posts",
+      "get_post",
+      "reply_to_comment",
+      "save_goal",
+      "sync_accounts",
+      "connect_account",
+      "save_home_layout",
+      "get_ideas",
+      "save_idea_post",
+      "make_slide",
     ].every((name) => names.includes(name)),
-    "all Studio and publishing tools are listed",
+    "the tools are listed",
   );
 
   const accounts = await tool("list_accounts");

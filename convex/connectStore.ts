@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, internalQuery, type MutationCtx } from "./_generated/server";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { setSyncTimes } from "./lib/syncState";
@@ -18,19 +18,16 @@ const APP_ENV: Record<Platform, [string, string]> = {
   facebook: ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET"],
 };
 
+const set = (name: string) => Boolean(process.env[name]?.trim());
+const appsSetUp = () => Object.fromEntries(PLATFORMS.map((platform) => [platform, APP_ENV[platform].every(set)])) as Record<Platform, boolean>;
+const pagesSetUp = () => set("LINKEDIN_PAGES_ENABLED") && set("LINKEDIN_PAGES_CLIENT_ID") && set("LINKEDIN_PAGES_CLIENT_SECRET");
+const dmaSetUp = () => set("LINKEDIN_DMA_CLIENT_ID") && set("LINKEDIN_DMA_CLIENT_SECRET");
+const tiktokBusinessSetUp = () => set("TIKTOK_BUSINESS_ENABLED") && set("TIKTOK_BUSINESS_APP_ID") && set("TIKTOK_BUSINESS_APP_SECRET");
+
 /** Which platforms have a developer app configured on the server, so Connect can be offered. */
 export const availability = query({
   args: {},
-  handler: async (ctx) => {
-    const owner = await optionalOwner(ctx);
-    if (owner === null) return null;
-    return Object.fromEntries(
-      PLATFORMS.map((platform) => {
-        const [id, secret] = APP_ENV[platform];
-        return [platform, Boolean(process.env[id]?.trim() && process.env[secret]?.trim())];
-      }),
-    ) as Record<Platform, boolean>;
-  },
+  handler: async (ctx) => ((await optionalOwner(ctx)) === null ? null : appsSetUp()),
 });
 
 /**
@@ -40,23 +37,13 @@ export const availability = query({
  */
 export const pagesAvailable = query({
   args: {},
-  handler: async (ctx) => {
-    if ((await optionalOwner(ctx)) === null) return false;
-    return Boolean(
-      process.env.LINKEDIN_PAGES_ENABLED?.trim() &&
-        process.env.LINKEDIN_PAGES_CLIENT_ID?.trim() &&
-        process.env.LINKEDIN_PAGES_CLIENT_SECRET?.trim(),
-    );
-  },
+  handler: async (ctx) => (await optionalOwner(ctx)) !== null && pagesSetUp(),
 });
 
 /** Whether LinkedIn EU DMA personal post access can be offered alongside a personal LinkedIn profile. */
 export const dmaAvailable = query({
   args: {},
-  handler: async (ctx) => {
-    if ((await optionalOwner(ctx)) === null) return false;
-    return Boolean(process.env.LINKEDIN_DMA_CLIENT_ID?.trim() && process.env.LINKEDIN_DMA_CLIENT_SECRET?.trim());
-  },
+  handler: async (ctx) => (await optionalOwner(ctx)) !== null && dmaSetUp(),
 });
 
 /**
@@ -65,14 +52,13 @@ export const dmaAvailable = query({
  */
 export const tiktokBusinessAvailable = query({
   args: {},
-  handler: async (ctx) => {
-    if ((await optionalOwner(ctx)) === null) return false;
-    return Boolean(
-      process.env.TIKTOK_BUSINESS_ENABLED?.trim() &&
-        process.env.TIKTOK_BUSINESS_APP_ID?.trim() &&
-        process.env.TIKTOK_BUSINESS_APP_SECRET?.trim(),
-    );
-  },
+  handler: async (ctx) => (await optionalOwner(ctx)) !== null && tiktokBusinessSetUp(),
+});
+
+/** Every sign-in this server can offer, for the MCP server. */
+export const optionsInternal = internalQuery({
+  args: {},
+  handler: async () => ({ platforms: appsSetUp(), linkedin_page: pagesSetUp(), linkedin_posts: dmaSetUp(), tiktok_insights: tiktokBusinessSetUp() }),
 });
 
 /** The main platform token; the other rows add access from a second developer app. */
@@ -370,15 +356,21 @@ export const replaceCredential = internalMutation({
   },
 });
 
+async function disconnectFor(ctx: MutationCtx, owner: string, accountId: Id<"accounts">) {
+  const account = await ctx.db.get("accounts", accountId);
+  if (account === null || account.owner !== owner) throw new Error("Account not found.");
+  await ctx.db.delete("accounts", account._id);
+  await ctx.scheduler.runAfter(0, internal.accounts.purgeAccountData, { accountId: account._id });
+}
+
 export const disconnect = mutation({
   args: { accountId: v.id("accounts") },
-  handler: async (ctx, args) => {
-    const owner = await requireOwner(ctx);
-    const account = await ctx.db.get("accounts", args.accountId);
-    if (account === null || account.owner !== owner) throw new Error("Account not found.");
-    await ctx.db.delete("accounts", account._id);
-    await ctx.scheduler.runAfter(0, internal.accounts.purgeAccountData, { accountId: account._id });
-  },
+  handler: async (ctx, args) => disconnectFor(ctx, await requireOwner(ctx), args.accountId),
+});
+
+export const disconnectInternal = internalMutation({
+  args: { owner: v.string(), accountId: v.id("accounts") },
+  handler: async (ctx, args) => disconnectFor(ctx, args.owner, args.accountId),
 });
 
 export const setPlatformAccountId = internalMutation({

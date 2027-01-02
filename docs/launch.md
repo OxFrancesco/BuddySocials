@@ -106,9 +106,8 @@ account once the three variables below are set.
 > it, download videos with it, or use it to train AI models. Users can disconnect an account or delete
 > all their data in the app at any time.
 >
-> Separately from the Accounts API, BuddySocials suggests post ideas. For these it looks up public posts
-> on a topic, including TikTok posts, through a third-party service and shows a link, the author's name
-> and the view count.
+> Separately from the Accounts API, users can connect their own AI assistant to BuddySocials. It can save links
+> to public posts it found, including TikTok posts, with the author's name and the view count.
 
 **Developer app access controls**
 
@@ -117,37 +116,43 @@ account once the three variables below are set.
 
 **Website:** https://socials.buddytools.org
 
-The first form said "We don't rank or discover creators". The Ideas feature, added on 25 December 2026, looks
-up public TikTok posts through Context.dev, so the text above was sent as a correction on 27 December 2026.
+The first form said "We don't rank or discover creators". The Ideas feature, added on 25 December 2026, looked
+up public TikTok posts through Context.dev, and a correction went out on 27 December 2026. Since January 2027
+BuddySocials no longer looks posts up itself. The text above says so and hasn't been sent to TikTok yet.
 
 ### What to record
 
 Accounts screen, "Add comments and insights", TikTok's consent page, a video with its retention chart
 and traffic sources, the inbox with a TikTok comment, and a reply being sent.
 
-## The marketing agent
+## Ideas and agents
 
-Ideas, in the Posts tab and in Claude's tools, stays hidden until these are set on the Convex deployment:
+BuddySocials makes no AI requests and needs no AI keys. A button in Ideas leaves a request, and the person's own
+agent answers it through the MCP server (`convex/mcp.ts`) or the `buddysocials` command (`cli/`). Both run the
+same tools, listed in `convex/lib/mcpTools.ts`. A test in `convex/agent.test.ts` fails when the apps get a
+function that no tool covers.
 
-| Variable | For |
-| --- | --- |
-| `OPENROUTER_API_KEY` | Writing and pictures |
-| `CONTEXT_DEV_API_KEY` | Reading product pages, and posts from TikTok and Instagram |
-| `EXA_API_KEY` | Posts from LinkedIn. Optional |
-| `AGENT_DAILY_USD` | The most one person can spend in a day. 3 when unset |
-| `AGENT_MODEL`, `AGENT_IMAGE_MODEL` | Other OpenRouter models. Optional |
+`OPENROUTER_API_KEY`, `CONTEXT_DEV_API_KEY`, `EXA_API_KEY`, `AGENT_DAILY_USD`, `AGENT_MODEL` and
+`AGENT_IMAGE_MODEL` are no longer read. Remove them from a deployment that still has them.
 
-X, Facebook and YouTube have no source of public posts, so posts adapt ideas from the other three. YouTube's API
-rules forbid scraped data (Developer Policies, III.E.6), so searching it needs the official API. Before turning
-Ideas on in production:
+Trends may link to public posts on TikTok, Instagram, LinkedIn, X and Facebook. YouTube links are refused,
+because its API rules forbid showing scraped data (Developer Policies, III.E.6).
 
-- Show people who already use the app a notice that Ideas sends the text of their posts to AI models. The privacy
-  policy promises a notice in the app before such a change.
+Apps built before this change ask `agent:available`, which now says no, so they hide Ideas until they update.
 
-The privacy policy describes what Ideas sends to each service. It promises that AI models get a person's own
-posts only from Instagram, Facebook, LinkedIn and X, without stats, and that providers don't train on them
-(`SHARED_WITH_WRITER` in `convex/agent.ts`, `PRIVATE` in `convex/lib/agentModel.ts`). Change the policy first
-if either changes, and look again before using a model from another company.
+### The command
+
+`scripts/install-cli.sh` builds it into `~/.local/bin`. It runs on Node 20 or newer.
+
+```sh
+buddysocials login                 # signs in through the browser; --no-browser on another machine
+buddysocials commands              # everything it can do
+buddysocials save-draft --text "Hello" --account-ids <id> --file photo.jpg
+buddysocials publish-draft --draft-id <id> --yes
+```
+
+It keeps its sign-in in `~/.config/buddysocials/cli.json`. Commands that post in public or delete something
+do nothing without `--yes`.
 
 ## Meta App Review
 

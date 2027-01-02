@@ -1,20 +1,21 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { AGENT_KINDS, FORMATS, settleOverview, type AgentKind, type Format } from "../shared/agent";
-import { YOUTUBE_VISIBILITIES, type YoutubeVisibility } from "../shared/drafts";
-import { isPlatform, type Platform } from "../shared/platforms";
+import { v } from "convex/values";
+import { AGENT_KINDS, FORMATS, isTrendPlatform, openRequests, WRITING_GUIDE } from "../shared/agent";
+import { CLEANUP_DAYS, YOUTUBE_VISIBILITIES, type YoutubeVisibility } from "../shared/drafts";
+import { GOAL_METRICS, monthOf, weekOf } from "../shared/goals";
+import { isPlatform, PLATFORMS, type Platform } from "../shared/platforms";
+import { isWidgetType, MAX_WIDGETS, newWidget, WIDGETS, type WidgetConfig, type WidgetInstance } from "../shared/widgets";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
-import { httpAction, type ActionCtx } from "./_generated/server";
-import { agentIsSetUp } from "./lib/agentKeys";
-import { emailMayUseApp } from "./lib/owner";
+import type { Id, TableNames } from "./_generated/dataModel";
+import { action, httpAction, query, type ActionCtx } from "./_generated/server";
+import { CONNECT_ACCESS, POST_METRICS, TOOLS } from "./lib/mcpTools";
+import { emailMayUseApp, requireOwner } from "./lib/owner";
 import { enforceRateLimit } from "./lib/rateLimits";
 
 /**
  * A stateless MCP server over HTTP: every request carries a WorkOS AuthKit access
- * token and gets one JSON answer, so there are no sessions to keep. It can read
- * accounts, posts, comments, overview metrics, and drafts; create/edit/schedule
- * drafts (including per-platform copy, media, covers, and YouTube visibility);
- * update uploaded YouTube videos; and publish directly.
+ * token and gets one JSON answer, so there are no sessions to keep. Its tools, listed in
+ * lib/mcpTools, do everything the apps do. The CLI in cli/ is a client of this server.
  *
  * Set WORKOS_AUTHKIT_DOMAIN on the deployment (for example `your-app.authkit.app`).
  * The token's verified email decides whose data is used: it must belong to someone
@@ -115,242 +116,6 @@ async function ownerFor(ctx: ActionCtx, request: Request): Promise<string | Resp
   return owner;
 }
 
-/** What each platform does differently when a post goes out, for whoever is choosing where to post. */
-const PLATFORM_NOTES =
-  "Use platform_text to tailor copy per platform (e.g. <=280 chars for x, longer for linkedin/facebook/instagram/youtube). " +
-  "Instagram needs an image or a video (JPEG images). YouTube takes one MP4 video; set title (or first line of text) and youtube_visibility (public, unlisted, or private; default unlisted). " +
-  "TikTok takes one MP4 video and sends it to the TikTok app's inbox, where the caption and privacy are set before posting.";
-
-const accountIds = { type: "array", items: { type: "string" }, description: "Account IDs from list_accounts." };
-const mediaIds = {
-  type: "array",
-  items: { type: "string" },
-  description:
-    "Images or one video to attach, as media IDs from add_media_from_url or create_media_upload. Up to 4 images, or 1 video on its own. On an existing draft this replaces its attachments; omit it to leave them as they are.",
-};
-
-const coverId = {
-  type: ["string", "null"],
-  description:
-    "A JPEG up to 2 MB to show before the video plays, as a media ID. It becomes the YouTube thumbnail and the Instagram Reel cover; TikTok's cover is chosen in the TikTok app. Null takes the cover off; omit it to leave it as it is. Setting it on a draft already on YouTube changes that video's thumbnail.",
-};
-
-const titleProp = {
-  type: ["string", "null"],
-  description: "Optional working title and YouTube video title (up to 100 chars for YouTube). Null clears it; omit to leave unchanged.",
-};
-
-const platformTextProp = {
-  type: ["object", "null"],
-  additionalProperties: { type: "string" },
-  description:
-    "Optional per-platform copy overrides keyed by platform name (x, linkedin, facebook, instagram, tiktok, youtube). Platforms omitted fall back to text. Null clears all overrides.",
-};
-
-const youtubeVisibilityProp = {
-  type: ["string", "null"],
-  enum: ["public", "unlisted", "private", null],
-  description: "YouTube upload visibility (default unlisted). Null resets to default.",
-};
-
-const scheduledForProp = {
-  type: ["string", "number", "null"],
-  description: "Optional future ISO-8601 timestamp (e.g. '2026-11-23T15:00:00Z') or Unix ms to auto-publish this draft. Null cancels a schedule.",
-};
-
-const TOOLS = [
-  {
-    name: "list_accounts",
-    description: "The connected social accounts, with the ID to post to, whether posting works, and any issues (such as reconnect needed).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "list_drafts",
-    description: "Saved drafts, newest first: title, core text, per-platform overrides, schedule, target accounts, anything stopping a publish, and delivery state on each platform.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "get_draft",
-    description: "Returns full details of one draft by draft_id.",
-    inputSchema: { type: "object", properties: { draft_id: { type: "string" } }, required: ["draft_id"], additionalProperties: false },
-  },
-  {
-    name: "save_draft",
-    description: `Creates a draft, or updates one when draft_id is given. Optionally schedules it with scheduled_for. Nothing is posted immediately. ${PLATFORM_NOTES}`,
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: titleProp,
-        text: { type: "string" },
-        platform_text: platformTextProp,
-        youtube_visibility: youtubeVisibilityProp,
-        account_ids: accountIds,
-        media_ids: mediaIds,
-        cover_id: coverId,
-        scheduled_for: scheduledForProp,
-        draft_id: { type: "string", description: "Omit to create a new draft." },
-      },
-      required: ["text", "account_ids"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "delete_draft",
-    description: "Deletes a draft (and cancels any pending schedule). Posts already published stay on their platforms.",
-    inputSchema: { type: "object", properties: { draft_id: { type: "string" } }, required: ["draft_id"], additionalProperties: false },
-  },
-  {
-    name: "schedule_draft",
-    description: "Schedules a saved draft to publish automatically at a future time, or cancels its schedule when scheduled_for is null.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        draft_id: { type: "string" },
-        scheduled_for: scheduledForProp,
-      },
-      required: ["draft_id", "scheduled_for"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "publish_draft",
-    description: `Posts a saved draft to every target account it hasn't reached yet (or only account_ids when supplied). This is public and cannot be undone here. ${PLATFORM_NOTES}`,
-    inputSchema: {
-      type: "object",
-      properties: {
-        draft_id: { type: "string" },
-        account_ids: { ...accountIds, description: "Optional subset of target account IDs to publish or retry." },
-      },
-      required: ["draft_id"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "publish_post",
-    description: `Posts immediately to the given accounts. This is public and cannot be undone here. Use save_draft to keep it for later or schedule_draft to publish later. ${PLATFORM_NOTES}`,
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: titleProp,
-        text: { type: "string" },
-        platform_text: platformTextProp,
-        youtube_visibility: youtubeVisibilityProp,
-        account_ids: accountIds,
-        media_ids: mediaIds,
-        cover_id: coverId,
-      },
-      required: ["text", "account_ids"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "update_youtube_video",
-    description: "Changes an already-uploaded YouTube video's visibility (public, unlisted, private), title, or description.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        account_id: { type: "string", description: "YouTube account ID from list_accounts." },
-        video_id: { type: "string", description: "YouTube video ID (platformPostId from list_drafts or list_posts)." },
-        visibility: { type: "string", enum: ["public", "unlisted", "private"] },
-        title: { type: "string" },
-        description: { type: "string" },
-      },
-      required: ["account_id", "video_id"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "list_posts",
-    description: "Lists recent published posts with views, likes, comments, shares, and text so you can match the creator's style and see what performs well.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        platform: { type: "string", enum: ["youtube", "instagram", "tiktok", "x", "linkedin", "facebook"] },
-        limit: { type: "number", description: "1 to 50 (default 20)." },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "list_comments",
-    description: "Lists recent audience comments across posts (defaults to open/unreplied comments).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        open_only: { type: "boolean", description: "Default true." },
-        platform: { type: "string", enum: ["youtube", "instagram", "tiktok", "x", "linkedin", "facebook"] },
-        limit: { type: "number", description: "1 to 50 (default 25)." },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "get_overview",
-    description: "Returns daily performance counters across platforms for the last N days (default 7).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        days: { type: "number", description: "1 to 90 (default 7)." },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "get_agent",
-    description:
-      "The marketing agent's products, the trends it found for each (with links and view counts of the real posts behind them), and the posts it made or is making. A post with state ready has a draft_id: show it with get_draft. Call this again to follow work in progress.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "add_product",
-    description:
-      "Gives the marketing agent a product to promote, from a public website or App Store link. It can't read Google Play, YouTube or other Google pages. It reads the page and then looks for trends, which takes a minute or two. Follow it with get_agent.",
-    inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false },
-  },
-  {
-    name: "find_trends",
-    description: "Looks again for posts doing well in a product's niche on TikTok, Instagram and LinkedIn, and replaces its trends. Follow it with get_agent.",
-    inputSchema: { type: "object", properties: { product_id: { type: "string" } }, required: ["product_id"], additionalProperties: false },
-  },
-  {
-    name: "make_post",
-    description:
-      "Makes a post for a product and saves it as a draft. Nothing is posted: show the person the draft and only publish or schedule it once they approve. kind images makes a slide set for Instagram, Facebook and LinkedIn; kind text writes separate posts for X, LinkedIn and Facebook. People in the pictures are AI generated, so remind the person to label the post where the network asks for it. Takes a minute or two; follow it with get_agent.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        product_id: { type: "string" },
-        kind: { type: "string", enum: ["images", "text"] },
-        trend_id: { type: "string", description: "A trend from get_agent to follow. It decides the format." },
-        format: { type: "string", enum: FORMATS, description: "Used when there is no trend_id." },
-        note: { type: "string", description: "Anything the person wants mentioned or avoided." },
-      },
-      required: ["product_id", "kind"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "add_media_from_url",
-    description:
-      "Fetches an image or video from a public https link and stores it. Returns a media_id to pass as media_ids to save_draft or publish_post. Images up to 20 MB; videos up to 200 MB, MP4. Instagram takes JPEG images.",
-    inputSchema: {
-      type: "object",
-      properties: { url: { type: "string", description: "A public https link to the file itself." }, filename: { type: "string" } },
-      required: ["url"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "create_media_upload",
-    description:
-      "For a file on your own machine: returns a one-hour upload_url. POST the file's raw bytes to it with the file's Content-Type header (image/jpeg, image/png, video/mp4). The JSON answer has storageId; pass that as a media_id in media_ids. A file can be up to 100 MB this way; for a larger video use add_media_from_url.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-] as const;
-
-/** Left out of the list until the agent is set up on this server. */
-const AGENT_TOOLS: ReadonlySet<string> = new Set(["get_agent", "add_product", "find_trends", "make_post"]);
-
 function text(value: unknown): string {
   if (typeof value !== "string") throw new Error("text must be a string.");
   return value;
@@ -403,6 +168,63 @@ function parseTimestamp(value: unknown): number | null | undefined {
   throw new Error("scheduled_for must be an ISO-8601 timestamp, Unix milliseconds, or null.");
 }
 
+const DAY_MS = 86_400_000;
+const todayKey = () => new Date().toISOString().slice(0, 10);
+
+/** One of a fixed set of words. */
+function oneOf<T extends string>(value: unknown, name: string, options: readonly T[]): T {
+  if (!(options as readonly unknown[]).includes(value)) throw new Error(`${name} must be one of ${options.join(", ")}.`);
+  return value as T;
+}
+
+/** A row's ID. An ID of the wrong kind is refused by the function that takes it. */
+function id<T extends TableNames>(args: Record<string, unknown>, name: string): Id<T> {
+  const value = args[name];
+  if (typeof value !== "string" || !value) throw new Error(`${name} is required.`);
+  return value as Id<T>;
+}
+const optionalId = <T extends TableNames>(args: Record<string, unknown>, name: string): Id<T> | undefined => (args[name] === undefined ? undefined : id<T>(args, name));
+
+function field(args: Record<string, unknown>, name: string): string {
+  if (typeof args[name] !== "string") throw new Error(`${name} must be a string.`);
+  return args[name];
+}
+
+function list<T>(value: unknown, name: string, read: (entry: unknown) => T): T[] {
+  if (!Array.isArray(value)) throw new Error(`${name} must be a list.`);
+  return value.map(read);
+}
+
+function object(value: unknown, name: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${name} must be an object.`);
+  return value as Record<string, unknown>;
+}
+
+const stringIn = (name: string) => (value: unknown) => {
+  if (typeof value !== "string") throw new Error(`${name} must be a list of strings.`);
+  return value;
+};
+
+function moment(args: Record<string, unknown>, name: string): number | undefined {
+  const value = args[name];
+  if (value === undefined || value === null) return undefined;
+  const at = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(at)) throw new Error(`${name} must be an ISO-8601 time or Unix milliseconds.`);
+  return at;
+}
+
+/** A widget as an agent writes it: anything left out gets that widget's default. */
+function widget(value: unknown, index: number): WidgetInstance {
+  const entry = object(value, "Each widget");
+  if (!isWidgetType(entry["type"])) throw new Error(`type must be one of ${Object.keys(WIDGETS).join(", ")}.`);
+  const made = newWidget(entry["type"], typeof entry["id"] === "string" && entry["id"] ? entry["id"] : `${entry["type"]}-${Date.now().toString(36)}-${index}`);
+  return {
+    ...made,
+    ...(entry["size"] !== undefined ? { size: oneOf(entry["size"], `${made.type} size`, WIDGETS[made.type].sizes) } : {}),
+    config: { ...made.config, ...(entry["config"] !== undefined ? (object(entry["config"], "config") as Partial<WidgetConfig>) : {}) },
+  };
+}
+
 function ids(value: unknown): Id<"accounts">[] {
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) throw new Error("account_ids must be a list of account IDs.");
   return value as Id<"accounts">[];
@@ -438,15 +260,15 @@ function draftId(value: unknown): Id<"drafts"> {
   return value as Id<"drafts">;
 }
 
-function productId(value: unknown): Id<"products"> {
-  if (typeof value !== "string" || !value) throw new Error("product_id is required.");
-  return value as Id<"products">;
-}
-
 async function callTool(ctx: ActionCtx, owner: string, name: string, args: Record<string, unknown>): Promise<unknown> {
   switch (name) {
-    case "list_accounts":
-      return await ctx.runQuery(internal.drafts.accountsInternal, { owner });
+    case "list_accounts": {
+      const [posting, accounts] = await Promise.all([ctx.runQuery(internal.drafts.accountsInternal, { owner }), ctx.runQuery(internal.accounts.listInternal, { owner })]);
+      return posting.map((entry) => {
+        const account = accounts.find((candidate) => candidate._id === entry.accountId);
+        return { ...entry, ...(account ? { status: account.status, followers: account.followers, lastSyncedAt: account.lastSyncedAt, lastError: account.lastError, kind: account.kind } : {}) };
+      });
+    }
     case "list_drafts":
       return await ctx.runQuery(internal.drafts.listInternal, { owner });
     case "get_draft": {
@@ -543,7 +365,25 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
         owner,
         ...(platform ? { platform } : {}),
         limit,
+        before: moment(args, "before"),
       });
+    }
+    case "top_posts": {
+      const platform = optionalPlatform(args["platform"]);
+      const days = typeof args["days"] === "number" ? Math.min(Math.max(Math.round(args["days"]), 1), 3650) : 28;
+      return await ctx.runQuery(internal.dashboard.topPostsInternal, {
+        owner,
+        since: Date.now() - days * DAY_MS,
+        metric: args["metric"] === undefined ? "views" : oneOf(args["metric"], "metric", POST_METRICS),
+        ...(platform ? { platform } : {}),
+        limit: typeof args["limit"] === "number" ? Math.max(Math.round(args["limit"]), 1) : 10,
+      });
+    }
+    case "get_post": {
+      const postId = id<"posts">(args, "post_id");
+      const [post, comments] = await Promise.all([ctx.runQuery(internal.dashboard.postInternal, { owner, postId }), ctx.runQuery(internal.comments.forPostInternal, { owner, postId })]);
+      if (post === null) throw new Error("Post not found.");
+      return { ...post, comments_list: comments };
     }
     case "list_comments": {
       const platform = optionalPlatform(args["platform"]);
@@ -554,43 +394,181 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
         open,
         ...(platform ? { platform } : {}),
         limit,
+        before: moment(args, "before"),
       });
+    }
+    case "reply_to_comment":
+      await ctx.runMutation(internal.comments.replyInternal, { owner, commentId: id<"comments">(args, "comment_id"), text: field(args, "text") });
+      return { sending: true, note: "Call list_comments with open_only false to see whether it went out." };
+    case "set_comment_done": {
+      const done = args["done"] !== false;
+      await ctx.runMutation(internal.comments.setDoneInternal, { owner, commentId: id<"comments">(args, "comment_id"), done });
+      return { done };
     }
     case "get_overview": {
       const days = typeof args["days"] === "number" ? args["days"] : 7;
-      const today = new Date().toISOString().slice(0, 10);
-      return await ctx.runQuery(internal.dashboard.overviewInternal, { owner, today, days });
+      return await ctx.runQuery(internal.dashboard.overviewInternal, { owner, today: todayKey(), days });
     }
-    case "get_agent": {
-      const view = settleOverview(await ctx.runQuery(internal.agent.overviewInternal, { owner }), Date.now());
+    case "list_goals":
+      return await ctx.runQuery(internal.goals.listInternal, { owner, today: todayKey() });
+    case "save_goal": {
+      const goalId = optionalId<"goals">(args, "goal_id");
+      const current = goalId === undefined ? undefined : (await ctx.runQuery(internal.goals.listInternal, { owner, today: todayKey() })).goals.find((goal) => goal._id === goalId);
+      if (goalId !== undefined && current === undefined) throw new Error("Goal not found.");
+      const period = args["period"] === undefined ? (current?.period ?? "week") : oneOf(args["period"], "period", ["week", "month", "range"]);
+      const target = args["target"] ?? current?.target;
+      if (typeof target !== "number") throw new Error("target is required and must be a number.");
+      const kept = current !== undefined && current.period === period ? { start: current.startDay, end: current.endDay } : undefined;
+      const days = kept ?? (period === "month" ? monthOf(todayKey()) : period === "week" ? weekOf(todayKey()) : undefined);
+      const startDay = args["start_day"] === undefined ? days?.start : field(args, "start_day");
+      const endDay = args["end_day"] === undefined ? days?.end : field(args, "end_day");
+      if (startDay === undefined || endDay === undefined) throw new Error("A range needs start_day and end_day.");
       return {
-        available: view.available,
-        products: view.products.map(({ _id, trends, ...product }) => ({ product_id: _id, ...product, trends: trends.map(({ _id: trendId, ...trend }) => ({ trend_id: trendId, ...trend })) })),
-        posts: view.posts.map(({ _id, productId, trendId, draftId: madeDraft, ...post }) => ({ post_id: _id, product_id: productId, trend_id: trendId, draft_id: madeDraft, ...post })),
-      };
-    }
-    case "add_product": {
-      if (typeof args["url"] !== "string") throw new Error("url is required.");
-      return { product_id: await ctx.runMutation(internal.agent.addProductInternal, { owner, url: args["url"] }) };
-    }
-    case "find_trends":
-      await ctx.runMutation(internal.agent.findTrendsInternal, { owner, productId: productId(args["product_id"]) });
-      return { searching: true };
-    case "make_post": {
-      const kind = args["kind"];
-      const format = args["format"];
-      if (!(AGENT_KINDS as readonly unknown[]).includes(kind)) throw new Error("kind must be images or text.");
-      if (format !== undefined && !(FORMATS as readonly unknown[]).includes(format)) throw new Error(`format must be one of ${FORMATS.join(", ")}.`);
-      return {
-        post_id: await ctx.runMutation(internal.agent.makeInternal, {
+        goal_id: await ctx.runMutation(internal.goals.saveInternal, {
           owner,
-          productId: productId(args["product_id"]),
-          kind: kind as AgentKind,
-          ...(typeof args["trend_id"] === "string" ? { trendId: args["trend_id"] as Id<"trends"> } : {}),
-          ...(format !== undefined ? { format: format as Format } : {}),
-          ...(typeof args["note"] === "string" ? { note: args["note"] } : {}),
+          ...(goalId !== undefined ? { goalId } : {}),
+          metric: oneOf(args["metric"] ?? current?.metric, "metric", GOAL_METRICS),
+          platform: oneOf(args["platform"] ?? current?.platform ?? "all", "platform", ["all", ...PLATFORMS]),
+          target,
+          period,
+          repeat: period !== "range" && (typeof args["repeat"] === "boolean" ? args["repeat"] : (current?.repeat ?? true)),
+          startDay,
+          endDay,
         }),
       };
+    }
+    case "delete_goal":
+      await ctx.runMutation(internal.goals.removeInternal, { owner, goalId: id<"goals">(args, "goal_id") });
+      return { deleted: true };
+    case "sync_accounts":
+      return await ctx.runMutation(internal.accounts.syncNowInternal, { owner, accountId: optionalId<"accounts">(args, "account_id") });
+    case "list_connections":
+      return await ctx.runQuery(internal.connectStore.optionsInternal, {});
+    case "connect_account": {
+      const platform = optionalPlatform(args["platform"]);
+      if (platform === undefined) throw new Error("platform is required.");
+      const access = args["access"] === undefined ? "account" : oneOf(args["access"], "access", CONNECT_ACCESS);
+      const accountId = optionalId<"accounts">(args, "account_id");
+      const options = await ctx.runQuery(internal.connectStore.optionsInternal, {});
+      if (access === "account" ? !options.platforms[platform] : !options[access]) throw new Error("This server can't offer that sign-in yet. list_connections shows what it can.");
+      if (access !== "account" && platform !== (access === "tiktok_insights" ? "tiktok" : "linkedin")) throw new Error(`${access} is for ${access === "tiktok_insights" ? "tiktok" : "linkedin"}.`);
+      if (accountId !== undefined) {
+        const account = (await ctx.runQuery(internal.accounts.listInternal, { owner })).find((entry) => entry._id === accountId);
+        if (account?.platform !== platform) throw new Error("Account not found.");
+      }
+      const url = await ctx.runAction(internal.connect.beginInternal, {
+        owner,
+        platform,
+        ...(args["another"] === true ? { another: true } : {}),
+        ...(access === "linkedin_page" ? { pages: true } : access === "linkedin_posts" ? { dma: true } : access === "tiktok_insights" ? { business: true } : {}),
+        ...(accountId !== undefined ? { accountId } : {}),
+      });
+      return { sign_in_url: url, note: "Give this link to the person. Only they can sign in and approve it. It works for 10 minutes." };
+    }
+    case "disconnect_account":
+      await ctx.runMutation(internal.connectStore.disconnectInternal, { owner, accountId: id<"accounts">(args, "account_id") });
+      return { disconnected: true };
+    case "get_home_layout":
+      return {
+        widgets: await ctx.runQuery(internal.layouts.getInternal, { owner }),
+        kinds: Object.fromEntries(Object.entries(WIDGETS).map(([type, { description, sizes, settings, defaults }]) => [type, { description, sizes, settings, defaults }])),
+      };
+    case "save_home_layout": {
+      const widgets = list(args["widgets"], "widgets", (entry) => entry).map(widget);
+      if (widgets.length > MAX_WIDGETS) throw new Error(`The home screen holds up to ${MAX_WIDGETS} widgets.`);
+      await ctx.runMutation(internal.layouts.saveInternal, { owner, widgets });
+      return { widgets: await ctx.runQuery(internal.layouts.getInternal, { owner }) };
+    }
+    case "get_ideas": {
+      const view = await ctx.runQuery(internal.agent.overviewInternal, { owner });
+      return {
+        requests: openRequests(view),
+        products: view.products.map(({ _id, trends, readingSince: _asked, ...product }) => ({
+          product_id: _id,
+          ...product,
+          trends: trends.map(({ _id: trendId, ...trend }) => ({ trend_id: trendId, ...trend })),
+        })),
+        posts: view.posts.map(({ _id, productId, trendId, draftId: madeDraft, ...post }) => ({ request_id: _id, product_id: productId, trend_id: trendId, draft_id: madeDraft, ...post })),
+      };
+    }
+    case "get_writing_guide":
+      return WRITING_GUIDE;
+    case "save_product":
+      return {
+        product_id: await ctx.runMutation(internal.agent.saveProduct, {
+          owner,
+          ...(args["product_id"] !== undefined ? { productId: id<"products">(args, "product_id") } : { url: field(args, "url") }),
+          name: field(args, "name"),
+          summary: field(args, "summary"),
+          audience: field(args, "audience"),
+          problem: field(args, "problem"),
+          facts: list(args["facts"], "facts", stringIn("facts")),
+          ...(args["image_urls"] !== undefined ? { images: list(args["image_urls"], "image_urls", stringIn("image_urls")) } : {}),
+        }),
+      };
+    case "save_trends": {
+      const trends = list(args["trends"], "trends", (value) => {
+        const trend = object(value, "Each trend");
+        return {
+          title: field(trend, "title"),
+          why: field(trend, "why"),
+          angle: field(trend, "angle"),
+          format: oneOf(trend["format"], "format", FORMATS),
+          posts: list(trend["posts"], "posts", (entry) => {
+            const post = object(entry, "Each example post");
+            if (!isTrendPlatform(post["platform"])) throw new Error("An example post's platform must be tiktok, instagram, linkedin, x or facebook.");
+            const postedAt = moment(post, "posted_at");
+            return {
+              platform: post["platform"],
+              url: field(post, "url"),
+              text: field(post, "text"),
+              ...(typeof post["author"] === "string" && post["author"].trim() ? { author: post["author"] } : {}),
+              ...(typeof post["views"] === "number" ? { views: post["views"] } : {}),
+              ...(typeof post["likes"] === "number" ? { likes: post["likes"] } : {}),
+              ...(postedAt !== undefined ? { postedAt } : {}),
+            };
+          }),
+        };
+      });
+      return { trend_ids: await ctx.runMutation(internal.agent.saveTrends, { owner, productId: id<"products">(args, "product_id"), trends }) };
+    }
+    case "save_idea_post": {
+      const title = optionalTitle(args["title"]);
+      const platformText = optionalPlatformText(args["platform_text"]);
+      const attached = (await media(ctx, owner, args["media_ids"])) ?? [];
+      const saved = await ctx.runMutation(internal.agent.savePost, {
+        owner,
+        requestId: optionalId<"agentPosts">(args, "request_id"),
+        productId: optionalId<"products">(args, "product_id"),
+        kind: args["kind"] === undefined ? undefined : oneOf(args["kind"], "kind", AGENT_KINDS),
+        trendId: optionalId<"trends">(args, "trend_id"),
+        format: args["format"] === undefined ? undefined : oneOf(args["format"], "format", FORMATS),
+        ...(title ? { title } : {}),
+        text: field(args, "text"),
+        ...(platformText ? { platformText } : {}),
+        ...(args["account_ids"] !== undefined ? { accountIds: ids(args["account_ids"]) } : {}),
+        mediaIds: attached,
+      });
+      const draft = await ctx.runQuery(internal.drafts.getInternal, { owner, draftId: saved.draftId });
+      return { request_id: saved.postId, draft_id: saved.draftId, targets: draft?.targets.map(({ platform, handle, issues }) => ({ platform, handle, issues })) ?? [] };
+    }
+    case "decline_request":
+      await ctx.runMutation(internal.agent.decline, {
+        owner,
+        requestId: optionalId<"agentPosts">(args, "request_id"),
+        productId: optionalId<"products">(args, "product_id"),
+        reason: field(args, "reason"),
+      });
+      return { declined: true };
+    case "remove_product":
+      await ctx.runMutation(internal.agent.removeProductInternal, { owner, productId: id<"products">(args, "product_id") });
+      return { removed: true };
+    case "remove_request":
+      await ctx.runMutation(internal.agent.dismissInternal, { owner, agentPostId: id<"agentPosts">(args, "request_id") });
+      return { removed: true };
+    case "make_slide": {
+      const slide = await ctx.runAction(internal.slides.draw, { owner, mediaId: field(args, "media_id"), text: field(args, "text") });
+      return { media_id: slide.storageId, mime_type: "image/jpeg", bytes: slide.byteSize };
     }
     case "add_media_from_url": {
       if (typeof args["url"] !== "string") throw new Error("url is required.");
@@ -606,6 +584,19 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
         upload_url: await ctx.runMutation(internal.media.uploadUrlInternal, { owner }),
         how: "POST the file's raw bytes to upload_url with its Content-Type header. The JSON answer has storageId; pass it in media_ids.",
       };
+    case "get_media_cleanup":
+      return await ctx.runQuery(internal.media.cleanupInternal, { owner });
+    case "set_media_cleanup": {
+      const days = args["after_days"];
+      if (days !== null && !(typeof days === "number" && CLEANUP_DAYS.includes(days))) throw new Error("after_days must be 1, 7, 30 or null.");
+      await ctx.runMutation(internal.media.setCleanupInternal, { owner, afterDays: days });
+      return { after_days: days };
+    }
+    case "clean_up_media":
+      return await ctx.runMutation(internal.media.cleanupNowInternal, { owner });
+    case "delete_all_my_data":
+      await ctx.runMutation(internal.compliance.deleteAccountInternal, { owner, email: field(args, "confirm_email") });
+      return { deleting: true, note: "It runs in the background and usually finishes within minutes." };
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -614,9 +605,19 @@ async function callTool(ctx: ActionCtx, owner: string, name: string, args: Recor
 /** Convex prefixes thrown errors with where they came from; only the sentence is useful to a caller. */
 function readable(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  // An ID of the wrong kind never reaches a function, and the server's own words for it mean nothing outside it.
+  if (/ArgumentValidationError|Validator error/.test(message)) {
+    const name = /Path: \.(\w+)/.exec(message)?.[1]?.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+    return `${name ?? "An ID"} isn't valid. Use an ID exactly as another tool returned it.`;
+  }
   const line = message.split("\n").find((entry) => entry.includes("Uncaught Error: ")) ?? message.split("\n")[0] ?? "";
   return line.replace(/^.*Uncaught Error: /, "").trim() || "Something went wrong.";
 }
+
+const INSTRUCTIONS =
+  "BuddySocials shows a person's stats, posts and comments on YouTube, Instagram, TikTok, X, LinkedIn and Facebook, and publishes for them. " +
+  "It has no AI of its own: you do the thinking, writing and pictures. Call get_ideas to see what the person asked for in the app. " +
+  "Publishing, replying and deleting reach other people or can't be undone, so show the person exactly what will happen and wait for their yes.";
 
 type RpcRequest = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
 
@@ -636,14 +637,15 @@ async function answer(ctx: ActionCtx, owner: string, message: RpcRequest): Promi
         result: {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "buddysocials", version: "1.2.0" },
+          serverInfo: { name: "buddysocials", version: "2.0.0" },
+          instructions: INSTRUCTIONS,
         },
       };
     }
     case "ping":
       return { jsonrpc: "2.0", id, result: {} };
     case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: agentIsSetUp() ? TOOLS : TOOLS.filter((tool) => !AGENT_TOOLS.has(tool.name)) } };
+      return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
     case "tools/call": {
       const name = typeof params["name"] === "string" ? params["name"] : "";
       try {
@@ -679,3 +681,21 @@ export const post = httpAction(async (ctx, request) => {
 
 /** Stateless: there is no stream to open, which the spec lets a server say with 405. */
 export const noStream = httpAction(async () => new Response(null, { status: 405, headers: { allow: "POST, OPTIONS", ...cors } }));
+
+// ------------------------------------------------------------------ for the desktop app, whose own Claude uses the same tools
+
+export const tools = query({ args: {}, handler: async () => TOOLS });
+
+/** Runs one tool as the person signed in to the app. */
+export const call = action({
+  args: { name: v.string(), args: v.record(v.string(), v.any()) },
+  handler: async (ctx, { name, args }): Promise<{ error: string } | { value: string }> => {
+    const owner = await requireOwner(ctx);
+    try {
+      await enforceRateLimit(ctx, "mcp", owner);
+      return { value: JSON.stringify(await callTool(ctx, owner, name, args)) };
+    } catch (error) {
+      return { error: readable(error) };
+    }
+  },
+});

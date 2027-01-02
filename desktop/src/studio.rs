@@ -377,7 +377,7 @@ pub fn absorb_claude(s: &mut App) -> bool {
     true
 }
 
-fn send_prompt(s: &mut App, text_to_send: String) {
+pub fn send_prompt(s: &mut App, text_to_send: String) {
     let prompt = text_to_send.trim().to_string();
     if prompt.is_empty() || s.studio.thread.running {
         return;

@@ -5,20 +5,20 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { KIND_LABEL, MAX_PRODUCTS, settleOverview, shortCount, type AgentKind } from "@shared/agent";
+import { ASK, KIND_LABEL, MAX_PRODUCTS, openRequests, shortCount, type AgentKind } from "@shared/agent";
 import { PLATFORM_LABEL } from "@shared/platforms";
 import { api } from "../../convex/_generated/api";
-import { useGround, useNow } from "@/lib/hooks";
+import { useGround } from "@/lib/hooks";
 import { PAD, useColors } from "@/theme";
 import { Button } from "./button";
 import { Chips } from "./chips";
+import { CopyButton } from "./copy-button";
 import { ask } from "./dialog";
-import { Busy } from "./empty";
 import { Field } from "./field";
 import { PlatformLogo } from "./platform-logo";
 import { Body, Display, Num, Small, Strong, Word } from "./text";
 
-type Overview = ReturnType<typeof settleOverview<NonNullable<FunctionReturnType<typeof api.agent.overview>>>>;
+type Overview = NonNullable<FunctionReturnType<typeof api.agent.overview>>;
 type Product = Overview["products"][number];
 type Trend = Product["trends"][number];
 type AgentPost = Overview["posts"][number];
@@ -70,7 +70,7 @@ function AddProduct({ onAdded }: { onAdded: (id: string) => void }) {
         returnKeyType="go"
         style={{ alignSelf: "stretch" }}
       />
-      <Button testID="add-product" variant="primary" label={busy ? "Adding" : "Find ideas"} disabled={busy || !url.trim()} onPress={() => void submit()} />
+      <Button testID="add-product" variant="primary" label={ASK.add} disabled={busy || !url.trim()} onPress={() => void submit()} />
     </View>
   );
 }
@@ -125,8 +125,8 @@ function TrendCard({ product, trend, making }: { product: Product; trend: Trend;
         ))}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button testID={`make-images-${trend._id}`} label={busy("images") ? "Making" : "Make images"} disabled={busy("images")} onPress={() => void start("images")} />
-        <Button testID={`make-text-${trend._id}`} label={busy("text") ? "Writing" : "Write posts"} disabled={busy("text")} onPress={() => void start("text")} />
+        <Button testID={`make-images-${trend._id}`} label={busy("images") ? ASK.tapped : "Make images"} disabled={busy("images")} onPress={() => void start("images")} />
+        <Button testID={`make-text-${trend._id}`} label={busy("text") ? ASK.tapped : "Write posts"} disabled={busy("text")} onPress={() => void start("text")} />
       </View>
     </View>
   );
@@ -137,11 +137,11 @@ function MadePost({ post, title, first }: { post: AgentPost; title: string; firs
   const dismiss = useMutation(api.agent.dismiss);
   const ready = post.state === "ready" && post.draftId !== null;
   const failed = post.state === "failed";
-  const state = post.state === "making" ? "Making post" : failed ? (post.error ?? "Failed") : "Draft ready";
+  const state = post.state === "making" ? ASK.post : failed ? (post.error ?? "Failed") : "Draft ready";
   const words = (
     <View style={{ flex: 1, gap: 2 }}>
       <Strong numberOfLines={1}>{title}</Strong>
-      <Small>{KIND_LABEL[post.kind]}</Small>
+      <Small>{post.state === "making" ? `${KIND_LABEL[post.kind]} · ${ASK.post}` : KIND_LABEL[post.kind]}</Small>
       {failed ? (
         <Body size={14} tone="danger">
           {state}
@@ -150,11 +150,12 @@ function MadePost({ post, title, first }: { post: AgentPost; title: string; firs
     </View>
   );
   const row = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderTopColor: c.border } as const;
-  if (failed) {
+  if (!ready) {
+    const label = failed ? "Dismiss" : "Cancel";
     return (
       <View testID={`made-${post._id}`} style={row}>
         {words}
-        <Button testID={`dismiss-${post._id}`} label="Dismiss" accessibilityLabel={`Dismiss ${title}`} onPress={() => void attempt(dismiss({ agentPostId: post._id }))} />
+        <Button testID={`dismiss-${post._id}`} label={label} accessibilityLabel={`${label} ${title}`} onPress={() => void attempt(dismiss({ agentPostId: post._id }))} />
       </View>
     );
   }
@@ -163,12 +164,11 @@ function MadePost({ post, title, first }: { post: AgentPost; title: string; firs
       testID={`made-${post._id}`}
       accessibilityRole="button"
       accessibilityLabel={`${title}, ${state}`}
-      disabled={post.state === "making"}
-      onPress={() => (ready ? router.push({ pathname: "/draft/[id]", params: { id: post.draftId! } }) : void attempt(dismiss({ agentPostId: post._id })))}
+      onPress={() => router.push({ pathname: "/draft/[id]", params: { id: post.draftId! } })}
       style={({ pressed }) => ({ ...row, opacity: pressed ? 0.6 : 1 })}
     >
       {words}
-      <Word tone={ready ? "info" : "working"}>{state}</Word>
+      <Word tone="info">{state}</Word>
     </Pressable>
   );
 }
@@ -183,7 +183,7 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => void attempt(remove({ productId: product._id })) },
     ]);
-  const waiting = product.status === "reading" ? "Reading the page" : product.searching ? "Finding popular posts" : null;
+  const waiting = product.status === "reading" ? ASK.product : product.searchingSince !== null ? ASK.trends : null;
   const problem = product.status === "failed" ? product.error : product.trendsError;
   return (
     <View style={{ gap: 20 }}>
@@ -195,7 +195,7 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
           ))}
         </View>
       ) : null}
-      {waiting ? <Busy testID="agent-waiting" text={waiting} /> : null}
+      {waiting ? <Strong testID="agent-waiting">{waiting}</Strong> : null}
       {problem && !waiting ? <Body tone="danger">{problem}</Body> : null}
       {product.trends.map((trend) => (
         <TrendCard key={trend._id} product={product} trend={trend} making={posts.filter((post) => post.trendId === trend._id && post.state === "making").map((post) => post.kind)} />
@@ -204,7 +204,7 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
         {waiting ? null : (
           <Button
             testID="find-trends"
-            label={product.status === "failed" ? "Try again" : "Refresh ideas"}
+            label={product.status === "failed" ? "Try again" : ASK.again}
             onPress={() => void attempt(product.status === "failed" ? again({ url: product.url }) : search({ productId: product._id }))}
           />
         )}
@@ -214,12 +214,24 @@ function ProductIdeas({ product, posts }: { product: Product; posts: AgentPost[]
   );
 }
 
-/** What the marketing agent found and made. A finished post opens as a draft, where it is approved, scheduled or deleted. */
+/** Requests wait until the person's own agent is told about them, so this gives them the words to paste. */
+function AskAgent() {
+  const c = useColors();
+  return (
+    <View testID="ask-agent" style={{ gap: 12, paddingBottom: 20, borderBottomWidth: 1, borderBottomColor: c.border }}>
+      <Body>{ASK.hint}</Body>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <CopyButton testID="copy-prompt" label={ASK.copy} text={ASK.prompt} />
+        <Button testID="ideas-add-mcp" variant="ghost" label="Add MCP" onPress={() => router.push("/mcp")} />
+      </View>
+    </View>
+  );
+}
+
+/** What the person's agent found and made. A finished post opens as a draft, where it is approved, scheduled or deleted. */
 export function Ideas({ visible }: { visible: boolean }) {
-  const now = useNow();
   const ground = useGround();
-  const loaded = useQuery(api.agent.overview, visible ? {} : "skip");
-  const data = loaded ? settleOverview(loaded, now) : null;
+  const data = useQuery(api.agent.overview, visible ? {} : "skip");
   const [chosen, setChosen] = useState<string | null>(null);
   if (!visible || !data) return null;
   const product = data.products.find((item) => item._id === chosen) ?? data.products[0] ?? null;
@@ -240,9 +252,8 @@ export function Ideas({ visible }: { visible: boolean }) {
           onChange={setChosen}
         />
       ) : null}
-      {!data.available ? (
-        <Body tone="soft">Ideas aren't available yet.</Body>
-      ) : adding ? (
+      {openRequests(data).length > 0 ? <AskAgent /> : null}
+      {adding ? (
         <AddProduct onAdded={setChosen} />
       ) : (
         <ProductIdeas key={product._id} product={product} posts={data.posts.filter((post) => post.productId === product._id)} />

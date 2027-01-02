@@ -859,7 +859,7 @@ fn main() {
                 s.tab = Tab::Posts;
                 s.show_ideas = true;
                 let key = QuerySpec::new("agent:overview", json!({})).key();
-                s.data.insert(key, json!({ "available": true, "products": [], "posts": [] }));
+                s.data.insert(key, json!({ "products": [], "posts": [] }));
             }),
             ("inbox", |s| s.tab = Tab::Inbox),
             ("goals", |s| s.tab = Tab::Goals),

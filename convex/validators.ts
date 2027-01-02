@@ -68,7 +68,7 @@ export const credentialPurposeValidator = v.union(v.literal("primary"), v.litera
 /** Sign-ins that use a separate developer app instead of the platform's main one. */
 export const connectAppValidator = v.union(v.literal("linkedinPages"), v.literal("linkedinDma"), v.literal("tiktokBusiness"));
 
-/** The marketing agent's kinds of post and formats; see shared/agent. */
+/** The kinds of post and formats in Ideas; see shared/agent. */
 export const agentKindValidator = v.union(v.literal("video"), v.literal("images"), v.literal("text"));
 
 export const formatValidator = v.union(
@@ -80,9 +80,9 @@ export const formatValidator = v.union(
   v.literal("steps"),
 );
 
-/** A public post found while looking for trends. */
+/** A public post an agent found while looking for trends. YouTube stays only for trends saved before 27 December 2026. */
 export const trendPostValidator = v.object({
-  platform: v.union(v.literal("tiktok"), v.literal("instagram"), v.literal("youtube"), v.literal("linkedin")),
+  platform: platformValidator,
   url: v.string(),
   author: v.optional(v.string()),
   text: v.string(),

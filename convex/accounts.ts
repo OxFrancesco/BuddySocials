@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { isPrimary } from "./connectStore";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { enforceRateLimit, tryRateLimit } from "./lib/rateLimits";
@@ -46,48 +46,58 @@ async function claimSync(
   return true;
 }
 
+async function listFor(ctx: QueryCtx, owner: string) {
+  const accounts = await ctx.db
+    .query("accounts")
+    .withIndex("by_owner", (q) => q.eq("owner", owner))
+    .take(20);
+  const times = await ownerSyncTimes(ctx, owner, accounts);
+  return accounts.map((account, index) => {
+    const { startedAt, syncedAt } = times[index]!;
+    const clean = (value: string) => value.replace(/\s+/g, " ").trim();
+    const publishOnly =
+      account.platform === "linkedin" &&
+      account.platformAccountId.startsWith("urn:li:person:") &&
+      account.dmaConnected !== true &&
+      account.scopes !== undefined &&
+      account.scopes.length > 0 &&
+      !account.scopes.includes("r_member_social") &&
+      !account.scopes.includes("r_dma_portability_self_serve") &&
+      !account.scopes.includes("r_dma_portability_3rd_party");
+    return {
+      _id: account._id,
+      platform: account.platform,
+      source: account.source,
+      handle: clean(account.handle),
+      displayName: clean(account.displayName),
+      status: startedAt !== undefined ? ("syncing" as const) : account.status,
+      syncStartedAt: startedAt ?? null,
+      followers: account.followers ?? null,
+      lastSyncedAt: syncedAt ?? null,
+      lastError: account.lastError ?? null,
+      limited: account.limited ?? null,
+      publishOnly,
+      dmaConnected: account.dmaConnected === true,
+      tiktokBusinessConnected: account.tiktokBusinessConnected === true,
+      /** "page" for LinkedIn company Pages, so a reconnect goes through the Pages sign-in. */
+      kind: account.app === "linkedinPages" ? ("page" as const) : ("profile" as const),
+    };
+  });
+}
+
 export const list = query({
   args: {},
   handler: async (ctx) => {
     const owner = await optionalOwner(ctx);
-    if (owner === null) return [];
-    const accounts = await ctx.db
-      .query("accounts")
-      .withIndex("by_owner", (q) => q.eq("owner", owner))
-      .take(20);
-    const times = await ownerSyncTimes(ctx, owner, accounts);
-    return accounts.map((account, index) => {
-      const { startedAt, syncedAt } = times[index]!;
-      const clean = (value: string) => value.replace(/\s+/g, " ").trim();
-      const publishOnly =
-        account.platform === "linkedin" &&
-        account.platformAccountId.startsWith("urn:li:person:") &&
-        account.dmaConnected !== true &&
-        account.scopes !== undefined &&
-        account.scopes.length > 0 &&
-        !account.scopes.includes("r_member_social") &&
-        !account.scopes.includes("r_dma_portability_self_serve") &&
-        !account.scopes.includes("r_dma_portability_3rd_party");
-      return {
-        _id: account._id,
-        platform: account.platform,
-        source: account.source,
-        handle: clean(account.handle),
-        displayName: clean(account.displayName),
-        status: startedAt !== undefined ? ("syncing" as const) : account.status,
-        syncStartedAt: startedAt ?? null,
-        followers: account.followers ?? null,
-        lastSyncedAt: syncedAt ?? null,
-        lastError: account.lastError ?? null,
-        limited: account.limited ?? null,
-        publishOnly,
-        dmaConnected: account.dmaConnected === true,
-        tiktokBusinessConnected: account.tiktokBusinessConnected === true,
-        /** "page" for LinkedIn company Pages, so a reconnect goes through the Pages sign-in. */
-        kind: account.app === "linkedinPages" ? ("page" as const) : ("profile" as const),
-      };
-    });
+    return owner === null ? [] : await listFor(ctx, owner);
   },
+});
+
+// The MCP server has already verified who is calling, so these take the owner directly.
+
+export const listInternal = internalQuery({
+  args: { owner: v.string() },
+  handler: async (ctx, args) => listFor(ctx, args.owner),
 });
 
 /**
@@ -121,31 +131,40 @@ export const syncAfterPost = internalMutation({
   },
 });
 
+async function syncNowFor(ctx: MutationCtx, owner: string, accountId: Id<"accounts"> | undefined) {
+  const now = Date.now();
+  const accounts = await ctx.db
+    .query("accounts")
+    .withIndex("by_owner", (q) => q.eq("owner", owner))
+    .take(20);
+  const targets = accounts.filter((account) => {
+    if (accountId !== undefined && account._id !== accountId) return false;
+    // A dead sign-in can't sync; only an explicit request for that account retries it.
+    if (account.status === "reconnect" && accountId === undefined) return false;
+    return true;
+  });
+  const times = await ownerSyncTimes(ctx, owner, targets);
+  const claimable = targets.filter((_, index) => !isRunning(times[index]!, now));
+  const alreadySyncing = targets.length - claimable.length;
+  if (claimable.length === 0) return { started: 0, alreadySyncing };
+  await enforceRateLimit(ctx, "sync", owner);
+  let started = 0;
+  for (const account of claimable) {
+    if (await claimSync(ctx, account, false, { refreshComments: true, opened: true })) started += 1;
+  }
+  return { started, alreadySyncing };
+}
+
 export const syncNow = mutation({
   args: { accountId: v.optional(v.id("accounts")) },
+  handler: async (ctx, args) => syncNowFor(ctx, await requireOwner(ctx), args.accountId),
+});
+
+export const syncNowInternal = internalMutation({
+  args: { owner: v.string(), accountId: v.optional(v.id("accounts")) },
   handler: async (ctx, args) => {
-    const owner = await requireOwner(ctx);
-    const now = Date.now();
-    const accounts = await ctx.db
-      .query("accounts")
-      .withIndex("by_owner", (q) => q.eq("owner", owner))
-      .take(20);
-    const targets = accounts.filter((account) => {
-      if (args.accountId !== undefined && account._id !== args.accountId) return false;
-      // A dead sign-in can't sync; only an explicit request for that account retries it.
-      if (account.status === "reconnect" && args.accountId === undefined) return false;
-      return true;
-    });
-    const times = await ownerSyncTimes(ctx, owner, targets);
-    const claimable = targets.filter((_, index) => !isRunning(times[index]!, now));
-    const alreadySyncing = targets.length - claimable.length;
-    if (claimable.length === 0) return { started: 0, alreadySyncing };
-    await enforceRateLimit(ctx, "sync", owner);
-    let started = 0;
-    for (const account of claimable) {
-      if (await claimSync(ctx, account, false, { refreshComments: true, opened: true })) started += 1;
-    }
-    return { started, alreadySyncing };
+    if (args.accountId !== undefined && (await ctx.db.get("accounts", args.accountId))?.owner !== args.owner) throw new Error("Account not found.");
+    return await syncNowFor(ctx, args.owner, args.accountId);
   },
 });
 

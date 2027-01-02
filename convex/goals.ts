@@ -1,6 +1,6 @@
-import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { v, type ObjectType } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { dailyRows } from "./dashboard";
 import { optionalOwner, requireOwner } from "./lib/owner";
 import { platformValidator } from "./validators";
@@ -192,36 +192,63 @@ function validate(fields: { target: number; startDay: string; endDay: string }) 
   if (fields.endDay < fields.startDay) throw new Error("The period ends before it starts.");
 }
 
+type GoalFields = ObjectType<typeof goalFields>;
+
+async function createFor(ctx: MutationCtx, owner: string, args: GoalFields): Promise<Id<"goals">> {
+  validate(args);
+  const count = (await ctx.db.query("goals").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)).length;
+  if (count >= 50) throw new Error("You already have 50 goals.");
+  return await ctx.db.insert("goals", { ...args, target: Math.round(args.target), owner, createdAt: Date.now() });
+}
+
+async function updateFor(ctx: MutationCtx, owner: string, goalId: Id<"goals">, fields: GoalFields) {
+  validate(fields);
+  const goal = await ctx.db.get("goals", goalId);
+  if (goal === null || goal.owner !== owner) throw new Error("Goal not found.");
+  await ctx.db.patch("goals", goalId, { ...fields, target: Math.round(fields.target) });
+}
+
+async function removeFor(ctx: MutationCtx, owner: string, goalId: Id<"goals">) {
+  const goal = await ctx.db.get("goals", goalId);
+  if (goal === null || goal.owner !== owner) return;
+  await ctx.db.delete("goals", goalId);
+}
+
 export const create = mutation({
   args: goalFields,
-  handler: async (ctx, args) => {
-    const owner = await requireOwner(ctx);
-    validate(args);
-    const count = (await ctx.db.query("goals").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)).length;
-    if (count >= 50) throw new Error("You already have 50 goals.");
-    return await ctx.db.insert("goals", { ...args, target: Math.round(args.target), owner, createdAt: Date.now() });
-  },
+  handler: async (ctx, args) => createFor(ctx, await requireOwner(ctx), args),
 });
 
 export const update = mutation({
   args: { goalId: v.id("goals"), ...goalFields },
-  handler: async (ctx, { goalId, ...fields }) => {
-    const owner = await requireOwner(ctx);
-    validate(fields);
-    const goal = await ctx.db.get("goals", goalId);
-    if (goal === null || goal.owner !== owner) throw new Error("Goal not found.");
-    await ctx.db.patch("goals", goalId, { ...fields, target: Math.round(fields.target) });
-  },
+  handler: async (ctx, { goalId, ...fields }) => updateFor(ctx, await requireOwner(ctx), goalId, fields),
 });
 
 export const remove = mutation({
   args: { goalId: v.id("goals") },
-  handler: async (ctx, args) => {
-    const owner = await requireOwner(ctx);
-    const goal = await ctx.db.get("goals", args.goalId);
-    if (goal === null || goal.owner !== owner) return;
-    await ctx.db.delete("goals", args.goalId);
+  handler: async (ctx, args) => removeFor(ctx, await requireOwner(ctx), args.goalId),
+});
+
+// The MCP server has already verified who is calling, so these take the owner directly.
+
+export const listInternal = internalQuery({
+  args: { owner: v.string(), today: v.string() },
+  handler: async (ctx, args): Promise<{ goals: GoalView[]; hits: number }> => loadGoals(ctx, args.owner, args.today),
+});
+
+/** Creates a goal, or changes the one named by `goalId`. */
+export const saveInternal = internalMutation({
+  args: { owner: v.string(), goalId: v.optional(v.id("goals")), ...goalFields },
+  handler: async (ctx, { owner, goalId, ...fields }): Promise<Id<"goals">> => {
+    if (goalId === undefined) return await createFor(ctx, owner, fields);
+    await updateFor(ctx, owner, goalId, fields);
+    return goalId;
   },
+});
+
+export const removeInternal = internalMutation({
+  args: { owner: v.string(), goalId: v.id("goals") },
+  handler: async (ctx, args) => removeFor(ctx, args.owner, args.goalId),
 });
 
 /** Marks the current period's completion as seen so the celebration plays once. */

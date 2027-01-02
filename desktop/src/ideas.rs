@@ -1,4 +1,5 @@
-//! Ideas: the marketing agent's products, the trends it found and the posts it made.
+//! Ideas: products, the trends found for them and the posts made from those. The person's own agent does the work,
+//! either Claude in Studio or any agent connected through the MCP server.
 //! A finished post is a draft, so it opens in Studio, where it is approved, scheduled or deleted.
 
 use rune::{Cursor, El, TextEdit, col, row, text, text_input};
@@ -7,37 +8,21 @@ use serde_json::{Value as Json, json};
 use crate::{App, Tab, fmt, pages, studio, theme, ui};
 
 const MAX_PRODUCTS: usize = 5;
-/// Work that hasn't ended after this long was cut off part way. Matches `shared/agent.ts`.
-const STALLED_MS: f64 = 15.0 * 60_000.0;
-const STALLED: &str = "Stopped before finishing. Try again.";
+/// What the app says while a request waits for the person's agent. Matches `ASK` in `shared/agent.ts`.
+const ASK_PRODUCT: &str = "@@A1";
+const ASK_TRENDS: &str = "@@A2";
+const ASK_POST: &str = "@@A3";
+const ASK_TAPPED: &str = "@@A4";
+const ASK_ADD: &str = "@@A5";
+const ASK_AGAIN: &str = "@@A6";
+const ASK_HINT: &str = "@@A7";
+const ASK_COPY: &str = "@@A8";
+const ASK_PROMPT: &str = "@@A9";
 
-/// True once a job that started at `since` has run for too long.
-fn late(s: &App, since: &Json) -> bool {
-    since.as_f64().is_some_and(|since| s.now - since > STALLED_MS)
-}
-
-/// The same rule for Claude, which reads the agent's work as JSON: cut-off work is reported as failed.
-pub fn settled(mut view: Json, now: f64) -> Json {
-    let late = |since: &Json| since.as_f64().is_some_and(|since| now - since > STALLED_MS);
-    for product in view["products"].as_array_mut().into_iter().flatten() {
-        let searching = product["searchingSince"].as_f64().is_some() && !late(&product["searchingSince"]);
-        product["searching"] = json!(searching);
-        if product["status"] == "reading" && late(&product["readingSince"]) {
-            product["status"] = json!("failed");
-            product["error"] = json!(STALLED);
-        }
-    }
-    for post in view["posts"].as_array_mut().into_iter().flatten() {
-        if post["state"] == "making" && late(&post["updatedAt"]) {
-            post["state"] = json!("failed");
-            post["error"] = json!(STALLED);
-        }
-    }
-    view
-}
-
-pub fn available(s: &App) -> bool {
-    overview(s).is_some_and(|data| data["available"] == true)
+/// Whether anything the person asked for is still waiting for an agent.
+fn waiting(data: &Json) -> bool {
+    list(data, "products").iter().any(|product| product["status"] == "reading" || (product["status"] == "ready" && product["searchingSince"].is_number()))
+        || list(data, "posts").iter().any(|post| post["state"] == "making")
 }
 
 fn overview(s: &App) -> Option<&Json> {
@@ -86,7 +71,7 @@ fn add_form(s: &App) -> El {
                     .on_submit(|s: &mut App, _tx| add_product(s)),
             ),
         )
-        .child(ui::button("add-product", "Find ideas", ui::Kind::Primary).on_press(add_product))
+        .child(ui::button("add-product", ASK_ADD, ui::Kind::Primary).on_press(add_product))
 }
 
 fn source(index: usize, trend: &str, post: &Json) -> El {
@@ -112,17 +97,17 @@ fn source(index: usize, trend: &str, post: &Json) -> El {
         .child(text(facts.join(" · ").to_uppercase()).font(theme::label(9.0)).color(theme::FAINT))
 }
 
-fn trend_card(s: &App, product_id: &str, trend: &Json, posts: &[&Json]) -> El {
+fn trend_card(product_id: &str, trend: &Json, posts: &[&Json]) -> El {
     let id = trend["_id"].as_str().unwrap_or("").to_string();
-    let making = |kind: &str| posts.iter().any(|post| post["trendId"] == trend["_id"] && post["kind"] == kind && post["state"] == "making" && !late(s, &post["updatedAt"]));
+    let making = |kind: &str| posts.iter().any(|post| post["trendId"] == trend["_id"] && post["kind"] == kind && post["state"] == "making");
     let mut sources = col();
     for (index, post) in list(trend, "posts").iter().enumerate() {
         sources = sources.child(source(index, &id, post));
     }
     let mut actions = row().gap(12.0);
-    for (kind, label, busy) in [("images", "Make images", "Making"), ("text", "Write posts", "Writing")] {
+    for (kind, label) in [("images", "Make images"), ("text", "Write posts")] {
         let working = making(kind);
-        let mut button = ui::button(format!("make-{kind}-{id}"), if working { busy } else { label }, if working { ui::Kind::Ghost } else { ui::Kind::Outline });
+        let mut button = ui::button(format!("make-{kind}-{id}"), if working { ASK_TAPPED } else { label }, if working { ui::Kind::Ghost } else { ui::Kind::Outline });
         if !working {
             let args = json!({ "productId": product_id, "trendId": id, "kind": kind });
             button = button.on_press(move |s: &mut App| s.mutate("agent:make", args.clone()));
@@ -142,18 +127,21 @@ fn trend_card(s: &App, product_id: &str, trend: &Json, posts: &[&Json]) -> El {
         .child(actions)
 }
 
-fn made(s: &App, product: &Json, post: &Json) -> El {
-    let stalled = post["state"] == "making" && late(s, &post["updatedAt"]);
+fn made(product: &Json, post: &Json) -> El {
     let id = post["_id"].as_str().unwrap_or("").to_string();
     let title = list(product, "trends").iter().find(|trend| trend["_id"] == post["trendId"]).and_then(|trend| trend["title"].as_str()).unwrap_or_else(|| name(product));
-    let kind = if post["kind"] == "images" { "Image set" } else { "Written post" };
+    let kind = match post["kind"].as_str() {
+        Some("images") => "Image set",
+        Some("video") => "Video",
+        _ => "Written post",
+    };
     let mut line = row()
         .key(format!("made-{id}"))
         .py(12.0)
         .gap(16.0)
         .center_y()
         .child(col().grow(1.0).gap(2.0).child(text(title.to_string()).font(theme::mono(14.0)).color(theme::FG)).child(text(kind.to_uppercase()).font(theme::label(9.0)).color(theme::FAINT)));
-    match if stalled { Some("failed") } else { post["state"].as_str() } {
+    match post["state"].as_str() {
         Some("ready") => {
             let draft = post["draftId"].as_str().unwrap_or("").to_string();
             line = line.child(ui::button(format!("review-{id}"), "Review", ui::Kind::Primary).on_press(move |s: &mut App| {
@@ -162,12 +150,16 @@ fn made(s: &App, product: &Json, post: &Json) -> El {
             }));
         }
         Some("failed") => {
-            let reason = if stalled { STALLED } else { post["error"].as_str().unwrap_or("Failed") }.to_string();
+            let reason = post["error"].as_str().unwrap_or("Failed").to_string();
             line = line
                 .child(text(reason).font(theme::mono(12.0)).color(theme::coral()))
                 .child(ui::button(format!("dismiss-{id}"), "Dismiss", ui::Kind::Ghost).on_press(move |s: &mut App| s.mutate("agent:dismiss", json!({ "agentPostId": id }))));
         }
-        _ => line = line.child(text("Making post").font(theme::mono(12.0)).color(theme::DIM)),
+        _ => {
+            line = line
+                .child(text(ASK_POST).font(theme::mono(12.0)).color(theme::DIM))
+                .child(ui::button(format!("cancel-{id}"), "Cancel", ui::Kind::Ghost).on_press(move |s: &mut App| s.mutate("agent:dismiss", json!({ "agentPostId": id }))));
+        }
     }
     line
 }
@@ -182,27 +174,26 @@ fn product_view(s: &App, data: &Json, product: &Json) -> El {
     if !posts.is_empty() {
         let mut rows = col();
         for post in &posts {
-            rows = rows.child(made(s, product, post));
+            rows = rows.child(made(product, post));
         }
         view = view.child(rows);
     }
-    let stalled = product["status"] == "reading" && late(s, &product["readingSince"]);
-    let waiting = if product["status"] == "reading" && !stalled {
-        Some("Reading the page")
-    } else if product["searchingSince"].as_f64().is_some() && !late(s, &product["searchingSince"]) {
-        Some("Finding popular posts")
+    let waiting = if product["status"] == "reading" {
+        Some(ASK_PRODUCT)
+    } else if product["searchingSince"].is_number() {
+        Some(ASK_TRENDS)
     } else {
         None
     };
-    let failed = stalled || product["status"] == "failed";
+    let failed = product["status"] == "failed";
     if let Some(waiting) = waiting {
         view = view.child(text(waiting).key("agent-waiting").font(theme::mono(13.0)).color(theme::DIM));
-    } else if let Some(problem) = if stalled { Some(STALLED) } else { product[if failed { "error" } else { "trendsError" }].as_str() } {
+    } else if let Some(problem) = product[if failed { "error" } else { "trendsError" }].as_str() {
         view = view.child(text(problem.to_string()).font(theme::mono(13.0)).color(theme::coral()).wrap());
     }
     let mut trends = row().gap(16.0).flex_wrap().items_start();
     for trend in list(product, "trends") {
-        trends = trends.child(trend_card(s, &id, trend, &posts));
+        trends = trends.child(trend_card(&id, trend, &posts));
     }
     view = view.child(trends);
     let mut actions = row().gap(12.0);
@@ -213,7 +204,7 @@ fn product_view(s: &App, data: &Json, product: &Json) -> El {
         actions = actions.child(ui::button("retry-product", "Try again", ui::Kind::Outline).on_press(move |s: &mut App| s.mutate("agent:addProduct", json!({ "url": url }))));
     } else {
         let search = id.clone();
-        actions = actions.child(ui::button("find-trends", "Refresh ideas", ui::Kind::Outline).on_press(move |s: &mut App| s.mutate("agent:findTrends", json!({ "productId": search }))));
+        actions = actions.child(ui::button("find-trends", ASK_AGAIN, ui::Kind::Outline).on_press(move |s: &mut App| s.mutate("agent:findTrends", json!({ "productId": search }))));
     }
     // Removing a product deletes its ideas, so the button asks once more.
     let confirming = s.confirm_remove_product.as_deref() == Some(id.as_str());
@@ -229,12 +220,29 @@ fn product_view(s: &App, data: &Json, product: &Json) -> El {
     view.child(actions)
 }
 
+/// Requests wait until an agent is told about them: Claude in Studio with one press, or another agent with the words to paste.
+fn ask_agent(s: &App) -> El {
+    let mut actions = row().gap(12.0);
+    if s.studio.has_claude {
+        actions = actions.child(ui::button("ask-claude", "Ask Claude", ui::Kind::Primary).on_press(|s: &mut App| {
+            if s.studio.thread.running {
+                s.notice = Some("Claude is still working. Ask again when it's done.".into());
+                return;
+            }
+            studio::send_prompt(s, ASK_PROMPT.to_string());
+            s.tab = Tab::Studio;
+        }));
+    }
+    actions = actions.child(ui::button("copy-prompt", ASK_COPY, ui::Kind::Outline).on_press_tx(|s: &mut App, tx: &mut rune::Tx| {
+        tx.copy(ASK_PROMPT.to_string());
+        s.notice = Some("Copied.".into());
+    }));
+    col().key("ask-agent").px(24.0).gap(12.0).child(text(ASK_HINT).font(theme::mono(13.0)).color(theme::FG).wrap()).child(actions)
+}
+
 pub fn view(s: &App, switch: El) -> El {
     let Some(data) = overview(s) else { return ui::page("ideas", Some(switch), col()) };
     let products = list(data, "products");
-    if data["available"] != true {
-        return ui::page("ideas", Some(switch), col().px(24.0).child(ui::empty("Ideas aren't available yet.")));
-    }
     let adding = products.is_empty() || s.product.as_deref() == Some("new");
     let chosen = products.iter().find(|product| product["_id"].as_str() == s.product.as_deref()).or(products.first());
     let mut bar = row().gap(24.0).flex_wrap().child(switch);
@@ -257,7 +265,11 @@ pub fn view(s: &App, switch: El) -> El {
         Some(product) if !adding => product_view(s, data, product),
         _ => add_form(s),
     };
-    ui::page("ideas", Some(bar), col().pt(8.0).pb(32.0).child(content))
+    let mut body = col().pt(8.0).pb(32.0).gap(24.0);
+    if waiting(data) {
+        body = body.child(ask_agent(s));
+    }
+    ui::page("ideas", Some(bar), body.child(content))
 }
 
 /// Made-up data for the headless scene.
@@ -270,7 +282,6 @@ pub fn sample() -> Json {
         post
     };
     json!({
-        "available": true,
         "products": [
             { "_id": "p1", "url": "https://tidepool.example/", "status": "ready", "name": "Tidepool", "summary": "A habit tracker that shows your month instead of a streak.", "trends": [
                 { "_id": "t1", "title": "Missing one day", "angle": "Show the month view the morning after an off day.", "format": "relatable", "posts": [
@@ -288,7 +299,7 @@ pub fn sample() -> Json {
         "posts": [
             { "_id": "a1", "productId": "p1", "trendId": "t1", "kind": "images", "state": "ready", "draftId": "d1" },
             { "_id": "a2", "productId": "p1", "trendId": "t2", "kind": "text", "state": "making" },
-            { "_id": "a3", "productId": "p1", "trendId": "t2", "kind": "images", "state": "failed", "error": "Couldn't generate an image. Try again." },
+            { "_id": "a3", "productId": "p1", "trendId": "t2", "kind": "images", "state": "failed", "error": "The page shows no prices, so I need them first." },
         ],
     })
 }
@@ -298,18 +309,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn work_cut_off_part_way_is_reported_as_failed() {
-        let now = 100.0 * 60_000.0;
-        let (old, fresh) = (now - 20.0 * 60_000.0, now - 60_000.0);
-        let view = settled(
-            json!({
-                "products": [{ "status": "reading", "readingSince": old, "searchingSince": null }, { "status": "ready", "readingSince": old, "searchingSince": fresh as i64 }],
-                "posts": [{ "state": "making", "updatedAt": old }, { "state": "making", "updatedAt": fresh }],
-            }),
-            now,
-        );
-        assert_eq!((&view["products"][0]["status"], &view["products"][0]["error"]), (&json!("failed"), &json!(STALLED)));
-        assert_eq!(view["products"][1]["searching"], true);
-        assert_eq!((&view["posts"][0]["state"], &view["posts"][1]["state"]), (&json!("failed"), &json!("making")));
+    fn only_open_requests_wait_for_an_agent() {
+        assert!(waiting(&sample()));
+        let done = json!({ "products": [{ "status": "ready", "searchingSince": null }, { "status": "failed", "searchingSince": null }], "posts": [{ "state": "ready" }, { "state": "failed" }] });
+        assert!(!waiting(&done));
+        assert!(waiting(&json!({ "products": [{ "status": "ready", "searchingSince": 1.0 }], "posts": [] })));
     }
 }

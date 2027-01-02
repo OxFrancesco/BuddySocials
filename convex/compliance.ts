@@ -237,8 +237,8 @@ export const deletionStatus = internalQuery({
 
 /** One step of deleting everything an owner has. Each returns true while its table still has rows. */
 const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
-  // The agent's work first. A post still being made saves its draft only while its product exists, so whatever
-  // finishes before this is removed with the drafts and files below, and nothing can be added after it.
+  // Ideas first. An agent's post saves its draft only while its product exists, so whatever it saves before this is
+  // removed with the drafts and files below.
   async (ctx, owner) => {
     let deleted = 0;
     for (const doc of await ctx.db.query("products").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
@@ -349,10 +349,6 @@ const OWNER_STEPS: ((ctx: MutationCtx, owner: string) => Promise<boolean>)[] = [
       await ctx.db.delete("metaUsers", doc._id);
       deleted++;
     }
-    for (const doc of await ctx.db.query("agentSpend").withIndex("by_owner_and_day", (q) => q.eq("owner", owner)).take(50)) {
-      await ctx.db.delete("agentSpend", doc._id);
-      deleted++;
-    }
     for (const doc of await ctx.db.query("syncStates").withIndex("by_owner", (q) => q.eq("owner", owner)).take(50)) {
       await ctx.db.delete("syncStates", doc._id);
       deleted++;
@@ -385,20 +381,34 @@ export const purgeOwner = internalMutation({
  * synced stats, posts and comments, drafts and uploaded files, goals, layouts and settings.
  * The work continues in the background in batches. The sign-in itself lives with Clerk.
  */
+async function deleteAccountFor(ctx: MutationCtx, owner: string) {
+  // Stop syncing and publishing now; the batches below remove the rows.
+  const accounts = await ctx.db
+    .query("accounts")
+    .withIndex("by_owner", (q) => q.eq("owner", owner))
+    .take(50);
+  for (const account of accounts) {
+    await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Being deleted.", syncStartedAt: undefined });
+    await dropSyncTimes(ctx, account._id);
+  }
+  await ctx.scheduler.runAfter(0, internal.compliance.purgeOwner, { owner, step: 0 });
+  return null;
+}
+
 export const deleteMyAccount = mutation({
   args: {},
-  handler: async (ctx) => {
-    const owner = await requireOwner(ctx);
-    // Stop syncing and publishing now; the batches below remove the rows.
-    const accounts = await ctx.db
-      .query("accounts")
-      .withIndex("by_owner", (q) => q.eq("owner", owner))
-      .take(50);
-    for (const account of accounts) {
-      await ctx.db.patch("accounts", account._id, { status: "reconnect", lastError: "Being deleted.", syncStartedAt: undefined });
-      await dropSyncTimes(ctx, account._id);
-    }
-    await ctx.scheduler.runAfter(0, internal.compliance.purgeOwner, { owner, step: 0 });
-    return null;
+  handler: async (ctx) => deleteAccountFor(ctx, await requireOwner(ctx)),
+});
+
+/** For the MCP server, which has already verified who is calling. The email they type has to be their own. */
+export const deleteAccountInternal = internalMutation({
+  args: { owner: v.string(), email: v.string() },
+  handler: async (ctx, args) => {
+    const profile = await ctx.db
+      .query("profiles")
+      .withIndex("by_owner", (q) => q.eq("owner", args.owner))
+      .unique();
+    if (profile === null || profile.email !== args.email.trim().toLowerCase()) throw new Error("Nothing was deleted. confirm_email has to be the email this person signs in with.");
+    return await deleteAccountFor(ctx, args.owner);
   },
 });

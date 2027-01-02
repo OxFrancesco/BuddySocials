@@ -1,6 +1,6 @@
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import { v, type ObjectType } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import { pendingYouTubeViews } from "./lib/youtubeViews";
 import { optionalOwner } from "./lib/owner";
@@ -125,35 +125,47 @@ function postSummary(post: Doc<"posts">) {
 
 export type PostSummary = ReturnType<typeof postSummary>;
 
+const topPostsArgs = {
+  since: v.number(),
+  platform: v.optional(platformValidator),
+  metric: metricValidator,
+  limit: v.number(),
+};
+
+async function topPostsFor(ctx: QueryCtx, owner: string, args: ObjectType<typeof topPostsArgs>) {
+  const platform = args.platform;
+  const posts =
+    platform === undefined
+      ? await ctx.db
+          .query("posts")
+          .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner).gte("publishedAt", args.since))
+          .take(400)
+      : await ctx.db
+          .query("posts")
+          .withIndex("by_owner_and_platform_and_publishedAt", (q) =>
+            q.eq("owner", owner).eq("platform", platform).gte("publishedAt", args.since),
+          )
+          .take(400);
+  const metric = args.metric === "followers" ? "views" : args.metric;
+  return posts
+    .map(postSummary)
+    .sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0))
+    .slice(0, Math.min(args.limit, 20));
+}
+
 export const topPosts = query({
-  args: {
-    since: v.number(),
-    platform: v.optional(platformValidator),
-    metric: metricValidator,
-    limit: v.number(),
-  },
+  args: topPostsArgs,
   handler: async (ctx, args) => {
     const owner = await optionalOwner(ctx);
-    if (owner === null) return [];
-    const platform = args.platform;
-    const posts =
-      platform === undefined
-        ? await ctx.db
-            .query("posts")
-            .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", owner).gte("publishedAt", args.since))
-            .take(400)
-        : await ctx.db
-            .query("posts")
-            .withIndex("by_owner_and_platform_and_publishedAt", (q) =>
-              q.eq("owner", owner).eq("platform", platform).gte("publishedAt", args.since),
-            )
-            .take(400);
-    const metric = args.metric === "followers" ? "views" : args.metric;
-    return posts
-      .map(postSummary)
-      .sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0))
-      .slice(0, Math.min(args.limit, 20));
+    return owner === null ? [] : await topPostsFor(ctx, owner, args);
   },
+});
+
+// The MCP server has already verified who is calling, so these take the owner directly.
+
+export const topPostsInternal = internalQuery({
+  args: { owner: v.string(), ...topPostsArgs },
+  handler: async (ctx, { owner, ...args }) => topPostsFor(ctx, owner, args),
 });
 
 export const latestPost = query({
@@ -212,54 +224,63 @@ export const posts = query({
   },
 });
 
+async function postFor(ctx: QueryCtx, owner: string, postId: Id<"posts">) {
+  const post = await ctx.db.get("posts", postId);
+  if (post === null || post.owner !== owner) return null;
+  const account = await ctx.db.get("accounts", post.accountId);
+  const snapshots = await ctx.db
+    .query("postSnapshots")
+    .withIndex("by_post_and_takenAt", (q) => q.eq("postId", post._id))
+    .order("desc")
+    .take(120);
+  const insights = await ctx.db
+    .query("postInsights")
+    .withIndex("by_post", (q) => q.eq("postId", post._id))
+    .unique();
+  return {
+    ...postSummary(post),
+    insights: insights === null ? null : { retention: insights.retention, sources: insights.sources, updatedAt: insights.updatedAt },
+    native: post.native,
+    handle: account?.handle ?? null,
+    lastSyncedAt: post.lastSyncedAt,
+    snapshots: snapshots.reverse().map((snapshot) => ({
+      at: snapshot.takenAt,
+      views: snapshot.views ?? null,
+      likes: snapshot.likes ?? null,
+    })),
+  };
+}
+
 export const post = query({
   args: { postId: v.id("posts") },
   handler: async (ctx, args) => {
     const owner = await optionalOwner(ctx);
-    if (owner === null) return null;
-    const post = await ctx.db.get("posts", args.postId);
-    if (post === null || post.owner !== owner) return null;
-    const account = await ctx.db.get("accounts", post.accountId);
-    const snapshots = await ctx.db
-      .query("postSnapshots")
-      .withIndex("by_post_and_takenAt", (q) => q.eq("postId", post._id))
-      .order("desc")
-      .take(120);
-    const insights = await ctx.db
-      .query("postInsights")
-      .withIndex("by_post", (q) => q.eq("postId", post._id))
-      .unique();
-    return {
-      ...postSummary(post),
-      insights: insights === null ? null : { retention: insights.retention, sources: insights.sources, updatedAt: insights.updatedAt },
-      native: post.native,
-      handle: account?.handle ?? null,
-      lastSyncedAt: post.lastSyncedAt,
-      snapshots: snapshots.reverse().map((snapshot) => ({
-        at: snapshot.takenAt,
-        views: snapshot.views ?? null,
-        likes: snapshot.likes ?? null,
-      })),
-    };
+    return owner === null ? null : await postFor(ctx, owner, args.postId);
   },
+});
+
+export const postInternal = internalQuery({
+  args: { owner: v.string(), postId: v.id("posts") },
+  handler: async (ctx, args) => postFor(ctx, args.owner, args.postId),
 });
 
 /** Recent published posts for MCP / Studio AI context. */
 export const recentPostsInternal = internalQuery({
-  args: { owner: v.string(), platform: v.optional(platformValidator), limit: v.optional(v.number()) },
+  args: { owner: v.string(), platform: v.optional(platformValidator), limit: v.optional(v.number()), before: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(Math.round(args.limit ?? 20), 1), 50);
     const platform = args.platform;
+    const before = args.before ?? Number.MAX_SAFE_INTEGER;
     const rows =
       platform === undefined
         ? await ctx.db
             .query("posts")
-            .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", args.owner))
+            .withIndex("by_owner_and_publishedAt", (q) => q.eq("owner", args.owner).lt("publishedAt", before))
             .order("desc")
             .take(limit)
         : await ctx.db
             .query("posts")
-            .withIndex("by_owner_and_platform_and_publishedAt", (q) => q.eq("owner", args.owner).eq("platform", platform))
+            .withIndex("by_owner_and_platform_and_publishedAt", (q) => q.eq("owner", args.owner).eq("platform", platform).lt("publishedAt", before))
             .order("desc")
             .take(limit);
     return rows.map(postSummary);

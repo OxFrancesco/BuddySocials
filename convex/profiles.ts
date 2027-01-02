@@ -45,3 +45,15 @@ export const ownerByEmail = internalQuery({
     return owners.size === 1 ? profiles[0]!.owner : null;
   },
 });
+
+/** The email an owner signed in with, or null. */
+export const emailOf = internalQuery({
+  args: { owner: v.string() },
+  handler: async (ctx, args) => {
+    const profile = await ctx.db
+      .query("profiles")
+      .withIndex("by_owner", (q) => q.eq("owner", args.owner))
+      .unique();
+    return profile?.email ?? null;
+  },
+});
